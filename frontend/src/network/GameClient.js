@@ -492,6 +492,9 @@ export class GameClient {
       if (msg.savedState) {
         this.applySavedPlayerState(msg.savedState);
       }
+      if (this.hud && typeof this.hud.setServerOwner === 'function') {
+        this.hud.setServerOwner(ownerFlag);
+      }
       return;
     }
 

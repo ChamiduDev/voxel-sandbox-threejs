@@ -369,7 +369,7 @@ export class HUD {
         const val = data.hotbarSlots[i];
         if (val === null || val === undefined) {
           this.hotbarSlots[i] = null;
-        } else if (INFINITE_STARTER_TOOLS.has(val) || this.hasItem(val)) {
+        } else if (this.isInfiniteItem(val) || this.hasItem(val)) {
           this.hotbarSlots[i] = val;
         } else {
           this.hotbarSlots[i] = null;
@@ -390,6 +390,13 @@ export class HUD {
 
     if (typeof data.selected === 'number') {
       this.selected = Math.max(0, Math.min(HOTBAR_SIZE - 1, data.selected));
+    }
+    if (this.isServerOwner) {
+      if (!this.inventory.has(ITEM_DOOR)) this.inventory.set(ITEM_DOOR, 1);
+      if (!this.hotbarSlots.includes(ITEM_DOOR)) {
+        const emptyIdx = this.hotbarSlots.indexOf(null);
+        if (emptyIdx !== -1) this.hotbarSlots[emptyIdx] = ITEM_DOOR;
+      }
     }
     this.refreshHotbar();
     if (this.onSelectSlot) this.onSelectSlot(this.getSelectedItem());
