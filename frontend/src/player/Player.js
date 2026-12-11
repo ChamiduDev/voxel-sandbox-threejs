@@ -90,9 +90,10 @@ export class Player {
     head.position.set(0, 1.55, 0);
     root.add(head);
 
+    const torsoMat = mkMat(tex.body);
     const torso = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 0.6, 0.26),
-      mkMat(tex.body)
+      torsoMat
     );
     torso.position.set(0, 1.0, 0);
     root.add(torso);
@@ -131,8 +132,23 @@ export class Player {
     rightLegPivot.add(rightLeg);
     root.add(rightLegPivot);
 
+    this.torsoMat = torsoMat;
+    this.legMat = legMat;
     this.parts = { head, torso, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot };
     return { root, armTexture: tex.arm };
+  }
+
+  applyCharacterConfig(cfg) {
+    if (!cfg) return;
+    if (this.torsoMat) {
+      this.torsoMat.color.set(cfg.shirtColor || '#ffffff');
+    }
+    if (this.legMat) {
+      this.legMat.color.set(cfg.pantsColor || '#ffffff');
+    }
+    if (this.model && typeof cfg.bodyScale === 'number' && cfg.bodyScale > 0) {
+      this.model.scale.setScalar(cfg.bodyScale);
+    }
   }
 
   /* ------------------------------------------------------------------ */

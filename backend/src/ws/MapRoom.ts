@@ -461,13 +461,15 @@ export class MapRoom {
         const isDoorExisting = existingType === 23 || existingType === 24 || existingType === 25 || existingType === 26;
         const isDoorNew = blockType === 23 || blockType === 24 || blockType === 25 || blockType === 26;
 
-        if (isDoorExisting && blockType === 0) {
+        if (isDoorExisting) {
           const ownerId = this.doorOwners.get(key);
           if (conn.role !== 'owner' && ownerId && ownerId !== playerId) {
             this.sendJson(conn.ws, { type: 'block_revert', x, y, z, blockType: existingType });
             return;
           }
-          this.doorOwners.delete(key);
+          if (blockType === 0) {
+            this.doorOwners.delete(key);
+          }
         } else if (isDoorNew && !this.doorOwners.has(key)) {
           this.doorOwners.set(key, playerId);
         }

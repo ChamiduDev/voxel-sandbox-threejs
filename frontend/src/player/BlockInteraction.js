@@ -573,9 +573,13 @@ export class BlockInteraction {
       return;
     }
 
-    // 1b. Toggle door open/closed on right-click
+    // 1b. Toggle door open/closed on right-click (owner or server owner only)
     if (this.target && isDoorBlock(this.target.type)) {
       const t = this.target;
+      if (!this.canBreakDoor(t.x, t.y, t.z)) {
+        this.hud.showToast('Only the door owner or server owner can open this door!', 2.0);
+        return;
+      }
       const baseY = this.getDoorBaseY(t.x, t.y, t.z, t.type);
       const isClosed = t.type === DOOR_BOTTOM || t.type === DOOR_TOP;
       this.world.setBlock(t.x, baseY, t.z, isClosed ? DOOR_BOTTOM_OPEN : DOOR_BOTTOM);

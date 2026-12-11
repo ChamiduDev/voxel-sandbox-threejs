@@ -203,6 +203,9 @@ export class GameClient {
       body: JSON.stringify({ displayName, characterConfig }),
     });
     this.user = data.player;
+    if (this.player && typeof this.player.applyCharacterConfig === 'function') {
+      this.player.applyCharacterConfig(this.user?.characterConfig);
+    }
     return data.player;
   }
 
@@ -474,6 +477,9 @@ export class GameClient {
       const ownerFlag = this.isOwner();
       if (this.hud && typeof this.hud.setServerOwner === 'function') {
         this.hud.setServerOwner(ownerFlag);
+      }
+      if (this.player && typeof this.player.applyCharacterConfig === 'function') {
+        this.player.applyCharacterConfig(this.user?.characterConfig);
       }
       if (this.interaction) {
         this.interaction.playerId = msg.playerId || this.user?.id || 'local';
@@ -814,9 +820,13 @@ export class GameClient {
     group.scale.setScalar(scale);
     group.position.set(p.x, p.y, p.z);
 
+    const nameSprite = this.createNameSprite(p.displayName || 'Player');
+    nameSprite.position.set(0, 2.22, 0);
+    group.add(nameSprite);
+
     const rp = {
       mesh: group,
-      parts: { head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, heldMesh },
+      parts: { head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, heldMesh, nameSprite },
       walkTime: 0,
       actionTime: 0,
       swinging: Boolean(p.swinging),
@@ -828,6 +838,35 @@ export class GameClient {
     };
     this.updateRemoteHeldItem(rp, rp.heldItemId);
     return rp;
+  }
+
+  createNameSprite(label) {
+    const text = String(label || 'Player').slice(0, 20);
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+    const textW = Math.min(230, ctx.measureText(text).width);
+    const boxW = textW + 24;
+    const boxX = (256 - boxW) / 2;
+
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(boxX, 10, boxW, 42, 10);
+    ctx.fill();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 128, 32, 226);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(1.8, 0.45, 1);
+    return sprite;
   }
 
   updateRemoteHeldItem(rp, itemId) {
