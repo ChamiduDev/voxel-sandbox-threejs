@@ -451,14 +451,14 @@ function paintTile(ctx, name, gx, gy, rng) {
       break;
     }
     case 'door_open': {
+      clear();
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
           const frame = x < 2 || x >= 14;
           if (frame) {
             px(x, y, 108, 72, 40);
           } else {
-            ctx.fillStyle = 'rgba(130, 92, 52, 0.14)';
-            ctx.fillRect(ox + x, oy + y, 1, 1);
+            px(x, y, 130, 92, 52, 0.14);
           }
         }
       }
