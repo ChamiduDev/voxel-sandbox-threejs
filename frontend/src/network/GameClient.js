@@ -401,6 +401,22 @@ export class GameClient {
       return;
     }
 
+    if (msg.type === 'player_damage') {
+      if (this.player && !this.player.dead && !this.player.godMode) {
+        const kb =
+          typeof msg.knockbackX === 'number' && typeof msg.knockbackZ === 'number'
+            ? { x: msg.knockbackX, z: msg.knockbackZ }
+            : null;
+        this.player.takeDamage(Number(msg.amount) || 2, kb);
+      }
+      return;
+    }
+
+    if (msg.type === 'npc_trade_result') {
+      if (this.onNpcTradeResult) this.onNpcTradeResult(msg);
+      return;
+    }
+
     if (msg.type === 'pong') {
       if (typeof msg.clientTime === 'number') {
         this.pingMs = Math.max(1, Math.round(performance.now() - msg.clientTime));
@@ -582,6 +598,10 @@ export class GameClient {
 
   requestOnlinePlayers() {
     this.sendJson({ type: 'admin_list_online' });
+  }
+
+  sendNpcTrade(npcId, offerId) {
+    this.sendJson({ type: 'npc_trade', npcId, offerId });
   }
 
   teleportPlayer(targetPlayerId, x, y, z) {

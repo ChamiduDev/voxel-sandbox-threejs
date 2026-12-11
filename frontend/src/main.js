@@ -8,6 +8,8 @@ import { DayNightWeather } from './environment/DayNightWeather.js';
 import { MobManager } from './entities/MobManager.js';
 import { HUD } from './ui/HUD.js';
 import { CraftingUI } from './ui/CraftingUI.js';
+import { NpcTradeUI } from './ui/NpcTradeUI.js';
+import { TouchControls, isMobileDevice } from './ui/TouchControls.js';
 import { ITEM_TORCH } from './items/Items.js';
 import { GameClient } from './network/GameClient.js';
 import { AuthAndMapUI } from './network/AuthAndMapUI.js';
@@ -158,6 +160,16 @@ const interaction = new BlockInteraction({
 });
 mobManager.setParticles(interaction.particles);
 
+const npcTradeUI = new NpcTradeUI({
+  hud,
+  onTrade: (npc, offer) => {
+    if (gameClient.connected && npc.netId) {
+      gameClient.sendNpcTrade(npc.netId, offer.id);
+    }
+    saveGame(false);
+  }
+});
+
 const craftingUI = new CraftingUI({
   hud,
   atlasCanvas: world.atlas.canvas,
@@ -212,7 +224,42 @@ function startNewGame() {
 /* ------------------------------------------------------------------ */
 /*  Player health / respawn hooks                                     */
 /* ------------------------------------------------------------------ */
+const touchControls = new TouchControls({
+  input,
+  player,
+  interaction,
+  onToggleCraft: () => {
+    if (!player.dead && !npcTradeUI.isOpen) craftingUI.toggle();
+  },
+  onInteractNpc: () => {
+    if (player.dead || craftingUI.isOpen || npcTradeUI.isOpen) return;
+    const npc = mobManager.getNearestNpc(4.5);
+    if (npc) {
+      interaction.setLeftDown(false);
+      clearMoveInput();
+      npcTradeUI.open(npc);
+    }
+  },
+  onToggleMenu: () => {
+    if (player.dead) return;
+    interaction.setLeftDown(false);
+    clearMoveInput();
+    overlay.classList.toggle('hidden');
+  },
+  onToggleCamera: () => {
+    if (!player.dead) {
+      const third = player.toggleThirdPerson();
+      hud.showToast(third ? 'Third-person view' : 'First-person view', 1.4);
+    }
+  }
+});
+
 function requestLock() {
+  if (isMobileDevice()) {
+    overlay.classList.add('hidden');
+    void touchControls.requestFullscreenAndLandscape();
+    return;
+  }
   if (document.pointerLockElement !== renderer.domElement) {
     renderer.domElement.requestPointerLock();
   }
@@ -411,6 +458,7 @@ renderer.domElement.addEventListener('click', () => {
 });
 
 document.addEventListener('pointerlockchange', () => {
+  if (isMobileDevice()) return;
   const locked = document.pointerLockElement === renderer.domElement;
   if (locked) {
     overlay.classList.add('hidden');
@@ -438,13 +486,14 @@ document.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mousedown', (e) => {
-  if (player.dead || craftingUI.isOpen || inGameAdminUI.isOpen) return;
+  if (isMobileDevice() || player.dead || craftingUI.isOpen || npcTradeUI.isOpen || inGameAdminUI.isOpen) return;
   if (
     e.target.closest('#overlay') ||
     e.target.closest('#hotbar') ||
     e.target.closest('#hud-actions') ||
     e.target.closest('#death-overlay') ||
-    e.target.closest('#crafting-overlay')
+    e.target.closest('#crafting-overlay') ||
+    e.target.closest('#touch-controls')
   ) return;
   if (e.button === 0) interaction.setLeftDown(true);
   if (e.button === 2) interaction.requestPlace();
@@ -483,6 +532,30 @@ window.addEventListener('keydown', (e) => {
   if (player.dead) {
     if (e.code === 'KeyR' || e.code === 'Space' || e.code === 'Enter') {
       handleRespawn();
+    }
+    return;
+  }
+
+  if (e.code === 'KeyE') {
+    e.preventDefault();
+    if (npcTradeUI.isOpen) {
+      npcTradeUI.close();
+      if (!player.dead && !isResetting) requestLock();
+    } else if (!craftingUI.isOpen) {
+      const npc = mobManager.getNearestNpc(4.5);
+      if (npc) {
+        interaction.setLeftDown(false);
+        clearMoveInput();
+        npcTradeUI.open(npc);
+      }
+    }
+    return;
+  }
+
+  if (npcTradeUI.isOpen) {
+    if (e.code === 'Escape') {
+      npcTradeUI.close();
+      if (!player.dead && !isResetting) requestLock();
     }
     return;
   }
@@ -631,6 +704,15 @@ function animate() {
   mobManager.update(dt);
   world.update(dt);
   environment.update(dt, player.position);
+
+  const touchActive =
+    worldLoopStarted &&
+    !player.dead &&
+    !craftingUI.isOpen &&
+    !npcTradeUI.isOpen &&
+    !inGameAdminUI.isOpen &&
+    overlay.classList.contains('hidden');
+  touchControls.setVisible(touchActive, Boolean(mobManager.getNearestNpc(4.5)));
 
   const holdingTorch =
     player.leftHandTorch ||

@@ -12,6 +12,8 @@ import {
   TorchChange,
 } from '../types.js';
 import { createDefaultMapState, readMapFile, writeMapFile } from '../utils/mapStorage.js';
+import { BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, TerrainQuery } from '../world/TerrainQuery.js';
+import { EntitySimulator, SimEntity } from './EntitySimulator.js';
 import { filterTickForPlayer, isWithinRadius } from './interest.js';
 
 interface ClientConnection {
@@ -22,14 +24,7 @@ interface ClientConnection {
   thirdPerson?: boolean;
 }
 
-interface SimEntity extends LiveEntityState {
-  wanderTimer: number;
-  targetYaw: number;
-  attackCooldown: number;
-}
-
 const DAY_LENGTH_SECONDS = 240;
-const SIMULATION_RADIUS = 500; // 0.5 KM around each connected player
 
 export class MapRoom {
   public readonly mapId: string;
@@ -45,7 +40,10 @@ export class MapRoom {
 
   private mapState: MapJsonState | null = null;
   private blockMap = new Map<string, number>();
+  private berryTimers = new Map<string, number>();
   private torchSet = new Set<string>();
+  private terrain!: TerrainQuery;
+  private simulator!: EntitySimulator;
   private environment: EnvironmentState = {
     time: 0.28,
     weather: 'clear',
@@ -81,6 +79,18 @@ export class MapRoom {
       this.blockMap.set(`${x},${y},${z}`, type);
     }
 
+    this.berryTimers.clear();
+    if (Array.isArray(this.mapState.world.berryTimers)) {
+      for (const [key, secs] of this.mapState.world.berryTimers) {
+        if (typeof key === 'string' && typeof secs === 'number') {
+          this.berryTimers.set(key, secs);
+        }
+      }
+    }
+
+    this.terrain = new TerrainQuery(this.mapState.world.seed, this.blockMap);
+    this.simulator = new EntitySimulator(this.terrain);
+
     this.torchSet.clear();
     if (Array.isArray(this.mapState.torches)) {
       for (const t of this.mapState.torches) {
@@ -106,6 +116,11 @@ export class MapRoom {
           wanderTimer: 1 + Math.random() * 3,
           targetYaw: e.yaw || 0,
           attackCooldown: 0,
+          stateTimer: Math.random() * 4,
+          onGround: false,
+          inWater: false,
+          steppedThisTick: false,
+          homeY: e.y,
         });
       }
     } else {
@@ -187,59 +202,9 @@ export class MapRoom {
   }
 
   private ensureWildlifeNear(px: number, py: number, pz: number): void {
-    let nearSheep = 0;
-    let nearWolves = 0;
-    let nearMonsters = 0;
-    for (const e of this.entities.values()) {
-      const dSq = (e.x - px) ** 2 + (e.z - pz) ** 2;
-      if (dSq <= 45 * 45) {
-        if (e.kind === 'sheep') nearSheep++;
-        else if (e.kind === 'wolf') nearWolves++;
-        else if (e.kind === 'monster') nearMonsters++;
-      }
-    }
-
-    const spawnMob = (kind: 'sheep' | 'wolf' | 'monster') => {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = (kind === 'monster' ? 14 : 10) + Math.random() * 18;
-      const x = Math.max(4, Math.min(8188, px + Math.cos(ang) * dist));
-      const z = Math.max(4, Math.min(8188, pz + Math.sin(ang) * dist));
-      const id = `${kind}-${uuidv4().slice(0, 8)}`;
-      const maxHp = kind === 'monster' ? 20 : kind === 'wolf' ? 14 : 10;
-      this.entities.set(id, {
-        id,
-        kind,
-        x,
-        y: Math.max(16, py),
-        z,
-        yaw: Math.random() * Math.PI * 2,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        hp: maxHp,
-        maxHp,
-        wanderTimer: 1 + Math.random() * 3,
-        targetYaw: Math.random() * Math.PI * 2,
-        attackCooldown: 0,
-      });
+    if (!this.simulator) return;
+    if (this.simulator.ensureWildlifeNear(this.entities, px, py, pz, this.isNightTime())) {
       this.dirty = true;
-    };
-
-    while (nearSheep < 5) {
-      spawnMob('sheep');
-      nearSheep++;
-    }
-    if (!this.isNightTime()) {
-      while (nearWolves < 1) {
-        spawnMob('wolf');
-        nearWolves++;
-      }
-    }
-    if (this.isNightTime()) {
-      while (nearMonsters < 4) {
-        spawnMob('monster');
-        nearMonsters++;
-      }
     }
   }
 
@@ -269,122 +234,65 @@ export class MapRoom {
       }
     }
 
-    for (const e of this.entities.values()) {
-      if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
-
-      // Only simulate entities within 0.5 KM (500 blocks) of at least one connected player
-      let nearestPlayer: ClientConnection | null = null;
-      let nearestDistSq = SIMULATION_RADIUS * SIMULATION_RADIUS;
-      for (const c of players) {
-        const dSq = (c.player.x - e.x) ** 2 + (c.player.z - e.z) ** 2;
-        if (dSq < nearestDistSq) {
-          nearestDistSq = dSq;
-          nearestPlayer = c;
-        }
-      }
-      if (!nearestPlayer) {
-        e.vx = 0;
-        e.vz = 0;
-        continue;
-      }
-
-      if (e.kind === 'monster') {
-        if (!nearestPlayer.player.godMode && nearestDistSq <= 16 * 16) {
-          const dx = nearestPlayer.player.x - e.x;
-          const dz = nearestPlayer.player.z - e.z;
-          const d = Math.hypot(dx, dz) || 1;
-          e.targetYaw = Math.atan2(-dx, -dz);
-          const speed = d > 1.0 ? 2.75 : 0;
-          e.vx = (dx / d) * speed;
-          e.vz = (dz / d) * speed;
-        } else {
-          this.stepWander(e, dt, 1.25);
-        }
-      } else if (e.kind === 'wolf') {
-        // Wolf hunts nearest player (if not godMode) or nearest sheep within 16 blocks
-        let targetX: number | null = null;
-        let targetZ: number | null = null;
-        let targetSheep: SimEntity | null = null;
-        let bestSq = 16 * 16;
-
-        if (!nearestPlayer.player.godMode && nearestDistSq <= bestSq) {
-          bestSq = nearestDistSq;
-          targetX = nearestPlayer.player.x;
-          targetZ = nearestPlayer.player.z;
-        }
-
-        for (const other of this.entities.values()) {
-          if (other.kind !== 'sheep') continue;
-          const sSq = (other.x - e.x) ** 2 + (other.z - e.z) ** 2;
-          if (sSq < bestSq) {
-            bestSq = sSq;
-            targetX = other.x;
-            targetZ = other.z;
-            targetSheep = other;
-          }
-        }
-
-        if (targetX !== null && targetZ !== null) {
-          const dx = targetX - e.x;
-          const dz = targetZ - e.z;
-          const d = Math.hypot(dx, dz) || 1;
-          e.targetYaw = Math.atan2(-dx, -dz);
-          const speed = d > 1.0 ? 3.2 : 0;
-          e.vx = (dx / d) * speed;
-          e.vz = (dz / d) * speed;
-
-          if (d <= 1.5 && e.attackCooldown <= 0) {
-            e.attackCooldown = 1.0;
-            if (targetSheep) {
-              targetSheep.hp -= 3;
-              if (targetSheep.hp <= 0) {
-                this.entities.delete(targetSheep.id);
-                const dropId = `drop-${uuidv4().slice(0, 8)}`;
-                this.drops.set(dropId, {
-                  id: dropId,
-                  type: 103, // FOOD_RAW_MEAT
-                  count: 1,
-                  x: targetSheep.x,
-                  y: targetSheep.y + 0.5,
-                  z: targetSheep.z,
-                  playerId: 'server',
-                  updatedAt: Date.now(),
-                });
-              }
-            }
+    // Regrow harvested berry bushes server-side
+    if (this.berryTimers.size > 0) {
+      for (const [key, remaining] of this.berryTimers.entries()) {
+        const next = remaining - dt;
+        if (next <= 0) {
+          this.berryTimers.delete(key);
+          if (this.blockMap.get(key) === BERRY_BUSH_EMPTY) {
+            const [bx, by, bz] = key.split(',').map(Number);
+            this.blockMap.set(key, BERRY_BUSH_RIPE);
+            this.dirty = true;
+            this.pendingBlockChanges.push({
+              x: bx,
+              y: by,
+              z: bz,
+              type: BERRY_BUSH_RIPE,
+              playerId: 'server',
+              timestamp: Date.now(),
+            });
           }
         } else {
-          this.stepWander(e, dt, 1.4);
+          this.berryTimers.set(key, next);
         }
-      } else {
-        this.stepWander(e, dt, 1.1);
-      }
-
-      e.x = Math.max(2, Math.min(8190, e.x + e.vx * dt));
-      e.z = Math.max(2, Math.min(8190, e.z + e.vz * dt));
-      let diff = e.targetYaw - e.yaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      e.yaw += diff * Math.min(1, dt * 8);
-      if (Math.abs(e.vx) > 0.05 || Math.abs(e.vz) > 0.05) {
-        this.dirty = true;
       }
     }
-  }
 
-  private stepWander(e: SimEntity, dt: number, speed: number): void {
-    e.wanderTimer -= dt;
-    if (e.wanderTimer <= 0) {
-      if (Math.random() < 0.65) {
-        e.targetYaw = e.yaw + (Math.random() - 0.5) * Math.PI * 1.6;
-        e.vx = -Math.sin(e.targetYaw) * speed;
-        e.vz = -Math.cos(e.targetYaw) * speed;
-        e.wanderTimer = 2 + Math.random() * 3;
-      } else {
-        e.vx = 0;
-        e.vz = 0;
-        e.wanderTimer = 1.5 + Math.random() * 2.5;
+    const simResult = this.simulator.simulate(
+      this.entities,
+      players.map((c) => c.player),
+      dt,
+      nowNight,
+      this.environment.weather
+    );
+    if (simResult.dirty) this.dirty = true;
+
+    for (const dmg of simResult.playerDamages) {
+      const targetConn = this.clients.get(dmg.playerId);
+      if (targetConn && targetConn.ws.readyState === WebSocket.OPEN && !targetConn.player.godMode) {
+        this.sendJson(targetConn.ws, {
+          type: 'player_damage',
+          amount: dmg.amount,
+          knockbackX: dmg.knockbackX,
+          knockbackZ: dmg.knockbackZ,
+          attackerKind: dmg.attackerKind,
+        });
       }
+    }
+
+    for (const drop of simResult.drops) {
+      const dropId = `drop-${uuidv4().slice(0, 8)}`;
+      this.drops.set(dropId, {
+        id: dropId,
+        type: drop.itemType,
+        count: drop.count,
+        x: drop.x,
+        y: drop.y,
+        z: drop.z,
+        playerId: 'server',
+        updatedAt: Date.now(),
+      });
     }
   }
 
@@ -525,7 +433,13 @@ export class MapRoom {
         Number.isInteger(blockType) &&
         blockType >= 0
       ) {
-        this.blockMap.set(`${x},${y},${z}`, blockType);
+        const key = `${x},${y},${z}`;
+        this.blockMap.set(key, blockType);
+        if (blockType === BERRY_BUSH_EMPTY) {
+          this.berryTimers.set(key, 24 + Math.random() * 14);
+        } else {
+          this.berryTimers.delete(key);
+        }
         this.dirty = true;
         this.pendingBlockChanges.push({
           x,
@@ -574,6 +488,20 @@ export class MapRoom {
       if (id && this.drops.delete(id)) {
         this.removedDropIds.push(id);
       }
+    } else if (msg.type === 'npc_trade') {
+      const npcId = typeof msg.npcId === 'string' ? msg.npcId : '';
+      const offerId = typeof msg.offerId === 'string' ? msg.offerId : '';
+      const npc = this.entities.get(npcId);
+      if (!npc || npc.kind !== 'npc') {
+        this.sendJson(conn.ws, { type: 'npc_trade_result', ok: false, reason: 'NPC not found' });
+        return;
+      }
+      const dSq = (npc.x - conn.player.x) ** 2 + (npc.z - conn.player.z) ** 2;
+      if (dSq > 6 * 6) {
+        this.sendJson(conn.ws, { type: 'npc_trade_result', ok: false, reason: 'Too far from NPC' });
+        return;
+      }
+      this.sendJson(conn.ws, { type: 'npc_trade_result', ok: true, npcId, offerId });
     } else if (msg.type === 'ping') {
       this.sendJson(conn.ws, {
         type: 'pong',

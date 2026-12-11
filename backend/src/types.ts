@@ -72,6 +72,18 @@ export interface LivePlayerState {
   updatedAt: number;
 }
 
+export type EntityAnimState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'graze'
+  | 'flee'
+  | 'attack'
+  | 'swim'
+  | 'fly'
+  | 'perch'
+  | 'sleep';
+
 export interface LiveEntityState {
   id: string;
   kind: string;
@@ -84,6 +96,9 @@ export interface LiveEntityState {
   vz: number;
   hp: number;
   maxHp: number;
+  state?: EntityAnimState;
+  variant?: string;
+  targetId?: string | null;
 }
 
 export interface BlockChange {

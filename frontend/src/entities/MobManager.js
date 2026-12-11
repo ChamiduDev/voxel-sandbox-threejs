@@ -14,6 +14,14 @@ import {
   createFoodTexture
 } from '../world/Textures.js';
 import { FOOD_APPLE, FOOD_RAW_MEAT, isFood } from '../items/Items.js';
+import {
+  animateMobVisuals,
+  buildBirdModel,
+  buildDeerModel,
+  buildFishModel,
+  buildNpcModel,
+  buildRabbitModel
+} from './NpcModels.js';
 
 const GRAVITY = 26;
 
@@ -125,12 +133,13 @@ class Mob {
           return true;
         }
 
-        // Try 1-block step-up when moving horizontally
-        const stepY = Math.floor(this.position.y) + 1.01;
-        if ((this.onGround || this.inWater) && stepY - this.position.y <= 1.05) {
-          if (!this.collidesAt(nextX, stepY, nextZ)) {
+        // Strict 1-block step-up: at most once per tick, never stepping onto leaves
+        const stepY = Math.floor(this.position.y) + 1.02;
+        if (!this.steppedThisTick && (this.onGround || this.inWater) && stepY - this.position.y <= 1.05 && stepY - this.position.y > 0.05) {
+          const floorBelow = this.world.getBlock(Math.floor(nextX), Math.floor(stepY - 0.1), Math.floor(nextZ));
+          if (!this.world.isLeaves(floorBelow) && !this.collidesAt(nextX, stepY, nextZ)) {
             this.position.set(nextX, stepY, nextZ);
-            this.onGround = true;
+            this.steppedThisTick = true;
             continue;
           }
         }
@@ -143,6 +152,7 @@ class Mob {
   }
 
   applyPhysics(dt, moveX, moveZ, speed) {
+    this.steppedThisTick = false;
     const midBlock = this.world.getBlock(
       Math.floor(this.position.x),
       Math.floor(this.position.y + 0.45),
@@ -910,6 +920,52 @@ export class MobManager {
     }
   }
 
+  createMobForKind(kind, x, y, z, variant) {
+    if (kind === 'wolf') return new Wolf(this.world, this.shared, x, y, z);
+    if (kind === 'monster') return new Monster(this.world, this.shared, x, y, z);
+    if (kind === 'sheep') return new Sheep(this.world, this.shared, x, y, z);
+
+    const dims = {
+      rabbit: { maxHp: 6, width: 0.45, height: 0.55 },
+      deer: { maxHp: 14, width: 0.85, height: 1.55 },
+      bird: { maxHp: 5, width: 0.4, height: 0.4 },
+      fish: { maxHp: 4, width: 0.45, height: 0.35 },
+      npc: { maxHp: 20, width: 0.65, height: 1.8 }
+    }[kind] || { maxHp: 10, width: 0.78, height: 1.15 };
+
+    const m = new Mob(this.world, kind, x, y, z, {
+      maxHp: dims.maxHp,
+      width: dims.width,
+      height: dims.height,
+      hitColor: 0xffffff
+    });
+    m.variant = variant;
+    if (kind === 'rabbit') buildRabbitModel(m);
+    else if (kind === 'deer') buildDeerModel(m);
+    else if (kind === 'bird') buildBirdModel(m, variant);
+    else if (kind === 'fish') buildFishModel(m);
+    else if (kind === 'npc') buildNpcModel(m, variant);
+    m.attachHealthBar(this.shared);
+    return m;
+  }
+
+  getNearestNpc(maxDist = 4.5) {
+    let best = null;
+    let bestSq = maxDist * maxDist;
+    const px = this.player.position.x;
+    const py = this.player.position.y;
+    const pz = this.player.position.z;
+    for (const m of this.mobs) {
+      if (m.kind !== 'npc' || !m.alive) continue;
+      const dSq = (m.position.x - px) ** 2 + (m.position.y - py) ** 2 + (m.position.z - pz) ** 2;
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        best = m;
+      }
+    }
+    return best;
+  }
+
   syncRemoteEntities(serverEntities) {
     if (!this.remoteControlled) return;
     const seen = new Set();
@@ -917,18 +973,20 @@ export class MobManager {
     for (const se of serverEntities) {
       seen.add(se.id);
       let m = this.remoteEntityMap.get(se.id);
-      const sy = this.world.getSurfaceHeight(Math.floor(se.x), Math.floor(se.z));
-      const targetY = sy > 0 ? sy + 1.02 : se.y;
+      // Trust backend 3D authoritative Y (never snap to treetop getSurfaceHeight)
+      const targetY = typeof se.y === 'number'
+        ? se.y
+        : this.world.getSurfaceHeight(Math.floor(se.x), Math.floor(se.z)) + 1.02;
 
       if (!m) {
-        if (se.kind === 'wolf') m = new Wolf(this.world, this.shared, se.x, targetY, se.z);
-        else if (se.kind === 'monster') m = new Monster(this.world, this.shared, se.x, targetY, se.z);
-        else m = new Sheep(this.world, this.shared, se.x, targetY, se.z);
+        m = this.createMobForKind(se.kind, se.x, targetY, se.z, se.variant);
         m.netId = se.id;
         m.targetPos = new THREE.Vector3(se.x, targetY, se.z);
         m.targetYaw = se.yaw || 0;
         m.remoteVx = se.vx || 0;
+        m.remoteVy = se.vy || 0;
         m.remoteVz = se.vz || 0;
+        m.remoteState = se.state || 'idle';
         this.group.add(m.root);
         this.mobs.push(m);
         this.remoteEntityMap.set(se.id, m);
@@ -936,7 +994,9 @@ export class MobManager {
         m.targetPos.set(se.x, targetY, se.z);
         m.targetYaw = se.yaw || 0;
         m.remoteVx = se.vx || 0;
+        m.remoteVy = se.vy || 0;
         m.remoteVz = se.vz || 0;
+        m.remoteState = se.state || 'idle';
         m.hp = se.hp;
         m.maxHp = se.maxHp;
       }
@@ -1173,6 +1233,39 @@ export class MobManager {
     return false;
   }
 
+  spawnLocalEcosystemMob(kind, minPlayerDist = 8) {
+    if (kind === 'fish') {
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      for (let i = 0; i < 20; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = minPlayerDist + Math.random() * 24;
+        const bx = Math.floor(px + Math.cos(ang) * dist);
+        const bz = Math.floor(pz + Math.sin(ang) * dist);
+        if (this.world.getBlock(bx, WATER_LEVEL, bz) === WATER) {
+          const m = this.createMobForKind('fish', bx + 0.5, WATER_LEVEL - 0.5, bz + 0.5);
+          m.localStateTimer = 1 + Math.random() * 3;
+          m.targetYaw = Math.random() * Math.PI * 2;
+          this.mobs.push(m);
+          this.group.add(m.root);
+          return m;
+        }
+      }
+      return null;
+    }
+
+    const pos = this.findSpawnPosition(kind === 'deer', minPlayerDist);
+    if (!pos) return null;
+    const spawnY = kind === 'bird' ? pos.y + 4 + Math.random() * 5 : pos.y;
+    const variant = kind === 'bird' ? (Math.random() < 0.5 ? 'songbird' : 'jay') : kind === 'npc' ? 'trader' : undefined;
+    const m = this.createMobForKind(kind, pos.x, spawnY, pos.z, variant);
+    m.localStateTimer = 1 + Math.random() * 3;
+    m.targetYaw = Math.random() * Math.PI * 2;
+    this.mobs.push(m);
+    this.group.add(m.root);
+    return m;
+  }
+
   /* ------------------------------------------------------------------ */
   /*  Update                                                            */
   /* ------------------------------------------------------------------ */
@@ -1193,16 +1286,19 @@ export class MobManager {
           m.updateHealthBar(this.camera);
 
           const spd = Math.hypot(m.remoteVx || 0, m.remoteVz || 0);
+          animateMobVisuals(m, dt, spd, m.remoteState || 'idle');
           if (this.onMobSound) {
             m._stepSoundTimer = (m._stepSoundTimer ?? Math.random() * 0.4) - dt;
-            if (spd > 0.35 && m._stepSoundTimer <= 0) {
+            if (spd > 0.35 && m.kind !== 'bird' && m.kind !== 'fish' && m._stepSoundTimer <= 0) {
               m._stepSoundTimer = 0.44;
-              this.onMobSound('footstep', m.position.x, m.position.y, m.position.z, 0.25);
+              this.onMobSound('footstep', m.position.x, m.position.y, m.position.z, 0.22);
             }
             m._vocalTimer = (m._vocalTimer ?? 4 + Math.random() * 8) - dt;
             if (m._vocalTimer <= 0) {
               m._vocalTimer = 7 + Math.random() * 10;
-              this.onMobSound(m.kind === 'sheep' ? 'sheep' : 'predator', m.position.x, m.position.y + 0.8, m.position.z, 0.45);
+              if (m.kind === 'sheep' || m.kind === 'wolf' || m.kind === 'monster') {
+                this.onMobSound(m.kind === 'sheep' ? 'sheep' : 'predator', m.position.x, m.position.y + 0.8, m.position.z, 0.45);
+              }
             }
           }
         }
@@ -1224,6 +1320,11 @@ export class MobManager {
     let sheepCount = 0;
     let wolfCount = 0;
     let monsterCount = 0;
+    let rabbitCount = 0;
+    let deerCount = 0;
+    let birdCount = 0;
+    let fishCount = 0;
+    let npcCount = 0;
     const px = this.player.position.x;
     const pz = this.player.position.z;
 
@@ -1244,9 +1345,54 @@ export class MobManager {
         m.update(dt, this.player, this.camera, this._tmpVec, this.mobs, (killedSheep) => {
           this.spawnDrop(FOOD_RAW_MEAT, 1, killedSheep.position.x, killedSheep.position.y + 0.5, killedSheep.position.z);
         });
-      } else {
+      } else if (m.kind === 'monster') {
         monsterCount++;
         m.update(dt, this.player, this.camera, this._tmpVec);
+      } else {
+        if (m.kind === 'rabbit') rabbitCount++;
+        else if (m.kind === 'deer') deerCount++;
+        else if (m.kind === 'bird') birdCount++;
+        else if (m.kind === 'fish') fishCount++;
+        else if (m.kind === 'npc') npcCount++;
+
+        m.updateTimers(dt);
+        m.localStateTimer = (m.localStateTimer ?? 2) - dt;
+        if (m.localStateTimer <= 0) {
+          m.localStateTimer = 1.8 + Math.random() * 2.8;
+          m.targetYaw = (m.targetYaw || 0) + (Math.random() - 0.5) * 2.4;
+        }
+        const dx = -Math.sin(m.targetYaw || 0);
+        const dz = -Math.cos(m.targetYaw || 0);
+        if (m.kind === 'bird') {
+          m.position.x += dx * 2.8 * dt;
+          m.position.z += dz * 2.8 * dt;
+          m.position.y += Math.sin(performance.now() * 0.002 + m.walkTime) * 0.5 * dt;
+        } else if (m.kind === 'fish') {
+          const nx = m.position.x + dx * 1.4 * dt;
+          const nz = m.position.z + dz * 1.4 * dt;
+          if (this.world.getBlock(Math.floor(nx), Math.floor(m.position.y), Math.floor(nz)) === WATER) {
+            m.position.x = nx;
+            m.position.z = nz;
+          } else {
+            m.targetYaw += Math.PI * 0.75;
+          }
+        } else {
+          const spd = m.kind === 'rabbit' ? 1.5 : 1.3;
+          const hit = m.applyPhysics(dt, dx, dz, spd);
+          if (hit) m.targetYaw += Math.PI * 0.7;
+          if (m.kind === 'rabbit' && m.onGround) {
+            m.velocity.y = 4.0;
+            m.onGround = false;
+          }
+        }
+        let dyaw = (m.targetYaw || 0) - m.yaw;
+        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+        m.yaw += dyaw * Math.min(1, dt * 6);
+        m.root.position.copy(m.position);
+        m.root.rotation.y = m.yaw;
+        m.updateHealthBar(this.camera);
+        animateMobVisuals(m, dt, m.kind === 'bird' ? 2.8 : 1.3, m.kind === 'bird' ? 'fly' : 'walk');
       }
 
       // 3D entity footstep and vocalization sounds
@@ -1295,6 +1441,11 @@ export class MobManager {
       if (sheepCount < this.maxSheep) this.spawnSheep(10);
       if (!nowNight && wolfCount < this.maxWolves) this.spawnWolf(16);
       if (nowNight && monsterCount < this.maxMonsters) this.spawnMonster(15);
+      if (rabbitCount < 3) this.spawnLocalEcosystemMob('rabbit', 8);
+      if (deerCount < 2) this.spawnLocalEcosystemMob('deer', 12);
+      if (!nowNight && birdCount < 3) this.spawnLocalEcosystemMob('bird', 10);
+      if (fishCount < 3) this.spawnLocalEcosystemMob('fish', 8);
+      if (npcCount < 1) this.spawnLocalEcosystemMob('npc', 8);
     }
   }
 }
