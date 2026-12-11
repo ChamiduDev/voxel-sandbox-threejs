@@ -1,14 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
+import { PlayerRole, playersCol } from '../db/mongo.js';
 
 export interface AuthPayload {
   playerId: string;
-  email: string;
+  username: string;
 }
 
 export interface AuthenticatedRequest extends Request {
-  user?: AuthPayload;
+  user?: AuthPayload & { role: PlayerRole };
 }
 
 export function signToken(payload: AuthPayload): string {
@@ -23,7 +24,7 @@ export function verifyToken(token: string): AuthPayload | null {
   }
 }
 
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Missing or invalid Authorization header' });
@@ -37,6 +38,16 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     return;
   }
 
-  req.user = decoded;
+  const doc = await playersCol().findOne({ id: decoded.playerId });
+  if (!doc) {
+    res.status(401).json({ error: 'Account not found' });
+    return;
+  }
+
+  req.user = {
+    playerId: doc.id,
+    username: doc.username,
+    role: doc.role || 'general',
+  };
   next();
 }

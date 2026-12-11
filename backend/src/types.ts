@@ -28,12 +28,14 @@ export interface MapRecord {
 export interface MapJsonState {
   version: number;
   savedAt: number;
+  paused?: boolean;
   world: {
     seed: number;
     blocks: Array<[number, number, number, number]>;
     berryTimers: Array<[string, number]>;
   };
   torches: Array<{ x: number; y: number; z: number }>;
+  entities?: LiveEntityState[];
   environment: {
     time: number;
     weather: string;
@@ -62,7 +64,9 @@ export interface LivePlayerState {
   vz: number;
   hp: number;
   maxHp: number;
-  heldItem: number;
+  heldItem: number | null;
+  swinging: boolean;
+  eating: boolean;
   godMode: boolean;
   seq: number;
   updatedAt: number;
@@ -89,4 +93,30 @@ export interface BlockChange {
   type: number;
   playerId: string;
   timestamp: number;
+}
+
+export interface LiveDropState {
+  id: string;
+  type: number;
+  count: number;
+  x: number;
+  y: number;
+  z: number;
+  playerId: string;
+  updatedAt: number;
+}
+
+export interface TorchChange {
+  x: number;
+  y: number;
+  z: number;
+  action: 'add' | 'remove';
+  playerId: string;
+}
+
+export interface EnvironmentState {
+  time: number;
+  weather: string;
+  timeFrozen: boolean;
+  weatherFrozen: boolean;
 }

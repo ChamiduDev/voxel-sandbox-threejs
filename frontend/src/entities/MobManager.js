@@ -170,12 +170,13 @@ class Mob {
     this.moveAxisWithStep('y', this.velocity.y * dt);
 
     // Keep inside world bounds
+    const worldLimit = this.world.worldSize || WORLD_SIZE;
     const margin = 1.2;
     let hitBound = false;
     if (this.position.x < margin) { this.position.x = margin; hitBound = true; }
-    if (this.position.x > WORLD_SIZE - margin) { this.position.x = WORLD_SIZE - margin; hitBound = true; }
+    if (this.position.x > worldLimit - margin) { this.position.x = worldLimit - margin; hitBound = true; }
     if (this.position.z < margin) { this.position.z = margin; hitBound = true; }
-    if (this.position.z > WORLD_SIZE - margin) { this.position.z = WORLD_SIZE - margin; hitBound = true; }
+    if (this.position.z > worldLimit - margin) { this.position.z = worldLimit - margin; hitBound = true; }
 
     return hitX || hitZ || hitBound;
   }
@@ -549,6 +550,197 @@ class Monster extends Mob {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Wolf (Day & Night Predator — hunts Players and Prey)              */
+/* ------------------------------------------------------------------ */
+class Wolf extends Mob {
+  constructor(world, shared, x, y, z) {
+    super(world, 'wolf', x, y, z, {
+      maxHp: 14,
+      width: 0.72,
+      height: 0.88,
+      hitColor: 0x6b7280
+    });
+
+    this.detectRange = 18;
+    this.attackRange = 1.45;
+    this.attackDamage = 3;
+    this.attackCooldown = 0;
+
+    this.wanderTimer = 1 + Math.random() * 3;
+    this.wandering = true;
+    this.targetYaw = this.yaw;
+
+    this.buildModel(shared);
+    this.attachHealthBar(shared);
+  }
+
+  buildModel(shared) {
+    const mkColorMat = (hex) => {
+      const m = new THREE.MeshLambertMaterial({ color: hex });
+      this.flashMaterials.push(m);
+      return m;
+    };
+
+    const furMat = mkColorMat(0x5b616a);
+    const snoutMat = mkColorMat(0x8e959e);
+    const darkMat = mkColorMat(0x2d3238);
+    const eyeMat = mkColorMat(0xd93838);
+
+    const body = new THREE.Mesh(shared.wolfBodyGeo, furMat);
+    body.position.set(0, 0.56, 0);
+    this.root.add(body);
+
+    const head = new THREE.Mesh(shared.wolfHeadGeo, furMat);
+    head.position.set(0, 0.72, -0.58);
+    this.root.add(head);
+
+    const snout = new THREE.Mesh(shared.wolfSnoutGeo, snoutMat);
+    snout.position.set(0, 0.66, -0.82);
+    this.root.add(snout);
+
+    const earL = new THREE.Mesh(shared.wolfEarGeo, darkMat);
+    earL.position.set(-0.13, 0.96, -0.54);
+    this.root.add(earL);
+
+    const earR = new THREE.Mesh(shared.wolfEarGeo, darkMat);
+    earR.position.set(0.13, 0.96, -0.54);
+    this.root.add(earR);
+
+    const eyeL = new THREE.Mesh(shared.wolfEyeGeo, eyeMat);
+    eyeL.position.set(-0.1, 0.76, -0.78);
+    this.root.add(eyeL);
+
+    const eyeR = new THREE.Mesh(shared.wolfEyeGeo, eyeMat);
+    eyeR.position.set(0.1, 0.76, -0.78);
+    this.root.add(eyeR);
+
+    const tail = new THREE.Mesh(shared.wolfTailGeo, darkMat);
+    tail.position.set(0, 0.64, 0.58);
+    tail.rotation.x = 0.55;
+    this.root.add(tail);
+
+    const legPos = [
+      [-0.2, 0.4, -0.34],
+      [0.2, 0.4, -0.34],
+      [-0.2, 0.4, 0.34],
+      [0.2, 0.4, 0.34]
+    ];
+    this.legs = legPos.map(([lx, ly, lz]) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(lx, ly, lz);
+      const mesh = new THREE.Mesh(shared.wolfLegGeo, furMat);
+      mesh.position.set(0, -0.2, 0);
+      pivot.add(mesh);
+      this.root.add(pivot);
+      return pivot;
+    });
+  }
+
+  update(dt, player, camera, tmpVec, allMobs, onKillMob) {
+    this.updateTimers(dt);
+    if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+
+    let targetPos = null;
+    let targetMob = null;
+    let bestDistSq = this.detectRange * this.detectRange;
+
+    if (!player.dead && !player.godMode && !player.immuneMode) {
+      const pdx = player.position.x - this.position.x;
+      const pdy = player.position.y - this.position.y;
+      const pdz = player.position.z - this.position.z;
+      const pDistSq = pdx * pdx + pdy * pdy + pdz * pdz;
+      if (pDistSq <= bestDistSq) {
+        bestDistSq = pDistSq;
+        targetPos = player.position;
+      }
+    }
+
+    for (let i = 0; i < allMobs.length; i++) {
+      const m = allMobs[i];
+      if (!m.alive || m.kind !== 'sheep') continue;
+      const mdx = m.position.x - this.position.x;
+      const mdy = m.position.y - this.position.y;
+      const mdz = m.position.z - this.position.z;
+      const mDistSq = mdx * mdx + mdy * mdy + mdz * mdz;
+      if (mDistSq < bestDistSq) {
+        bestDistSq = mDistSq;
+        targetPos = m.position;
+        targetMob = m;
+      }
+    }
+
+    let mx = 0, mz = 0;
+    let speed = 1.6;
+    const chasing = targetPos !== null;
+
+    if (chasing) {
+      speed = 3.35;
+      const dx = targetPos.x - this.position.x;
+      const dz = targetPos.z - this.position.z;
+      const horizDist = Math.hypot(dx, dz);
+      this.targetYaw = Math.atan2(-dx, -dz);
+      if (horizDist > 0.75) {
+        mx = dx / horizDist;
+        mz = dz / horizDist;
+      }
+
+      if (bestDistSq <= this.attackRange * this.attackRange && this.attackCooldown <= 0) {
+        this.attackCooldown = 0.95;
+        const len = Math.max(0.001, horizDist);
+        tmpVec.set(dx / len, 0, dz / len);
+        if (targetMob) {
+          const res = targetMob.takeDamage(this.attackDamage, tmpVec);
+          if (res.killed && onKillMob) onKillMob(targetMob);
+        } else {
+          player.takeDamage(this.attackDamage, tmpVec);
+        }
+      }
+    } else {
+      this.wanderTimer -= dt;
+      if (this.wanderTimer <= 0) {
+        this.wandering = !this.wandering;
+        if (this.wandering) {
+          this.targetYaw = this.yaw + (Math.random() - 0.5) * Math.PI * 1.6;
+          this.wanderTimer = 2.0 + Math.random() * 3.0;
+        } else {
+          this.wanderTimer = 1.0 + Math.random() * 2.0;
+        }
+      }
+      if (this.wandering) {
+        mx = -Math.sin(this.yaw);
+        mz = -Math.cos(this.yaw);
+      }
+    }
+
+    let diff = this.targetYaw - this.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    this.yaw += diff * Math.min(1, dt * (chasing ? 10 : 5));
+
+    const blocked = this.applyPhysics(dt, mx, mz, speed);
+    if (blocked && !chasing) {
+      this.targetYaw += Math.PI * 0.75;
+    }
+
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (horizSpeed > 0.15) {
+      this.walkTime += dt * horizSpeed * 3.0;
+      const swing = Math.sin(this.walkTime) * 0.65;
+      this.legs[0].rotation.x = swing;
+      this.legs[1].rotation.x = -swing;
+      this.legs[2].rotation.x = -swing;
+      this.legs[3].rotation.x = swing;
+    } else {
+      for (const leg of this.legs) leg.rotation.x *= Math.max(0, 1 - dt * 10);
+    }
+
+    this.root.position.copy(this.position);
+    this.root.rotation.y = this.yaw;
+    this.updateHealthBar(camera);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /*  Dropped Collectible Item                                          */
 /* ------------------------------------------------------------------ */
 class ItemDrop {
@@ -660,10 +852,15 @@ export class MobManager {
     scene.add(this.group);
 
     this.maxSheep = 6;
-    this.maxMonsters = 5;
-    this.respawnTimer = 6;
+    this.maxWolves = 1;
+    this.maxMonsters = 4;
+    this.respawnTimer = 4;
     this.appleDropTimer = 14;
     this.onItemPickup = null;
+    this.onMobSound = null;
+    this.onAttackEntity = null;
+    this.remoteControlled = false;
+    this.remoteEntityMap = new Map();
     this.wasNight = this.isNightTime();
 
     /* Shared geometries & textures (allocated once for 60 FPS) */
@@ -677,6 +874,13 @@ export class MobManager {
       monsterTorsoGeo: new THREE.BoxGeometry(0.5, 0.6, 0.26),
       monsterArmGeo: new THREE.BoxGeometry(0.22, 0.6, 0.22),
       monsterLegGeo: new THREE.BoxGeometry(0.24, 0.7, 0.24),
+      wolfBodyGeo: new THREE.BoxGeometry(0.56, 0.44, 0.96),
+      wolfHeadGeo: new THREE.BoxGeometry(0.38, 0.36, 0.38),
+      wolfSnoutGeo: new THREE.BoxGeometry(0.22, 0.18, 0.22),
+      wolfEarGeo: new THREE.BoxGeometry(0.1, 0.14, 0.08),
+      wolfEyeGeo: new THREE.BoxGeometry(0.06, 0.06, 0.04),
+      wolfTailGeo: new THREE.BoxGeometry(0.14, 0.14, 0.42),
+      wolfLegGeo: new THREE.BoxGeometry(0.15, 0.4, 0.15),
       foodDropGeo: new THREE.BoxGeometry(0.32, 0.32, 0.05),
       foodDropMats: new Map(),
       hpBgGeo: new THREE.PlaneGeometry(0.92, 0.13),
@@ -695,17 +899,77 @@ export class MobManager {
     return this.environment ? this.environment.isNight() : false;
   }
 
+  setRemoteControlled(enabled) {
+    this.remoteControlled = Boolean(enabled);
+    if (this.remoteControlled) {
+      for (const m of this.mobs) {
+        this.group.remove(m.root);
+      }
+      this.mobs.length = 0;
+      this.remoteEntityMap.clear();
+    }
+  }
+
+  syncRemoteEntities(serverEntities) {
+    if (!this.remoteControlled) return;
+    const seen = new Set();
+
+    for (const se of serverEntities) {
+      seen.add(se.id);
+      let m = this.remoteEntityMap.get(se.id);
+      const sy = this.world.getSurfaceHeight(Math.floor(se.x), Math.floor(se.z));
+      const targetY = sy > 0 ? sy + 1.02 : se.y;
+
+      if (!m) {
+        if (se.kind === 'wolf') m = new Wolf(this.world, this.shared, se.x, targetY, se.z);
+        else if (se.kind === 'monster') m = new Monster(this.world, this.shared, se.x, targetY, se.z);
+        else m = new Sheep(this.world, this.shared, se.x, targetY, se.z);
+        m.netId = se.id;
+        m.targetPos = new THREE.Vector3(se.x, targetY, se.z);
+        m.targetYaw = se.yaw || 0;
+        m.remoteVx = se.vx || 0;
+        m.remoteVz = se.vz || 0;
+        this.group.add(m.root);
+        this.mobs.push(m);
+        this.remoteEntityMap.set(se.id, m);
+      } else {
+        m.targetPos.set(se.x, targetY, se.z);
+        m.targetYaw = se.yaw || 0;
+        m.remoteVx = se.vx || 0;
+        m.remoteVz = se.vz || 0;
+        m.hp = se.hp;
+        m.maxHp = se.maxHp;
+      }
+    }
+
+    for (let i = this.mobs.length - 1; i >= 0; i--) {
+      const m = this.mobs[i];
+      if (m.netId && !seen.has(m.netId)) {
+        this.group.remove(m.root);
+        this.remoteEntityMap.delete(m.netId);
+        this.mobs.splice(i, 1);
+      }
+    }
+  }
+
   setParticles(particles) {
     this.particles = particles;
   }
 
   findSpawnPosition(requireGrass, minPlayerDist) {
-    for (let attempt = 0; attempt < 60; attempt++) {
-      const x = 3 + Math.floor(Math.random() * (WORLD_SIZE - 6));
-      const z = 3 + Math.floor(Math.random() * (WORLD_SIZE - 6));
+    const worldLimit = this.world.worldSize || WORLD_SIZE;
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    const maxDist = 34;
 
-      const dx = x + 0.5 - this.player.position.x;
-      const dz = z + 0.5 - this.player.position.z;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = minPlayerDist + Math.random() * Math.max(4, maxDist - minPlayerDist);
+      const x = Math.max(3, Math.min(worldLimit - 4, Math.floor(px + Math.cos(ang) * dist)));
+      const z = Math.max(3, Math.min(worldLimit - 4, Math.floor(pz + Math.sin(ang) * dist)));
+
+      const dx = x + 0.5 - px;
+      const dz = z + 0.5 - pz;
       if (dx * dx + dz * dz < minPlayerDist * minPlayerDist) continue;
 
       const y = this.world.getSurfaceHeight(x, z);
@@ -762,10 +1026,22 @@ export class MobManager {
     }
   }
 
+  spawnWolf(minPlayerDist = 12) {
+    const pos = this.findSpawnPosition(false, minPlayerDist);
+    if (!pos) return null;
+    const wolf = new Wolf(this.world, this.shared, pos.x, pos.y, pos.z);
+    this.group.add(wolf.root);
+    this.mobs.push(wolf);
+    return wolf;
+  }
+
   spawnInitialMobs() {
     for (let i = 0; i < this.maxSheep; i++) this.spawnSheep(5);
+    if (!this.isNightTime()) {
+      for (let i = 0; i < this.maxWolves; i++) this.spawnWolf(14);
+    }
     if (this.isNightTime()) {
-      for (let i = 0; i < this.maxMonsters; i++) this.spawnMonster(11);
+      for (let i = 0; i < this.maxMonsters; i++) this.spawnMonster(12);
     }
   }
 
@@ -847,8 +1123,12 @@ export class MobManager {
 
   damageMob(mob, amount, knockbackDir, particles) {
     if (!mob || !mob.alive) return false;
+    if (this.remoteControlled && mob.netId && this.onAttackEntity) {
+      this.onAttackEntity(mob.netId, amount);
+    }
     const { hit, killed } = mob.takeDamage(amount, knockbackDir);
     if (!hit) return false;
+    if (this.onMobSound) this.onMobSound('hurt', mob.position.x, mob.position.y + 0.8, mob.position.z, 0.20);
 
     if (particles) {
       particles.spawn(
@@ -897,29 +1177,98 @@ export class MobManager {
   /*  Update                                                            */
   /* ------------------------------------------------------------------ */
   update(dt) {
-    const nowNight = this.isNightTime();
-    if (!nowNight) {
-      this.despawnAllMonsters(this.wasNight);
-    } else if (!this.wasNight && nowNight) {
-      this.respawnTimer = Math.min(this.respawnTimer, 1.0);
+    if (this.remoteControlled) {
+      const blend = Math.min(1, dt * 12);
+      for (let i = this.mobs.length - 1; i >= 0; i--) {
+        const m = this.mobs[i];
+        m.updateTimers(dt);
+        if (m.targetPos) {
+          m.position.lerp(m.targetPos, blend);
+          let dyaw = (m.targetYaw || 0) - m.yaw;
+          while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+          while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+          m.yaw += dyaw * blend;
+          m.root.position.copy(m.position);
+          m.root.rotation.y = m.yaw;
+          m.updateHealthBar(this.camera);
+
+          const spd = Math.hypot(m.remoteVx || 0, m.remoteVz || 0);
+          if (this.onMobSound) {
+            m._stepSoundTimer = (m._stepSoundTimer ?? Math.random() * 0.4) - dt;
+            if (spd > 0.35 && m._stepSoundTimer <= 0) {
+              m._stepSoundTimer = 0.44;
+              this.onMobSound('footstep', m.position.x, m.position.y, m.position.z, 0.25);
+            }
+            m._vocalTimer = (m._vocalTimer ?? 4 + Math.random() * 8) - dt;
+            if (m._vocalTimer <= 0) {
+              m._vocalTimer = 7 + Math.random() * 10;
+              this.onMobSound(m.kind === 'sheep' ? 'sheep' : 'predator', m.position.x, m.position.y + 0.8, m.position.z, 0.45);
+            }
+          }
+        }
+      }
+      for (let i = this.drops.length - 1; i >= 0; i--) {
+        const d = this.drops[i];
+        d.update(dt, this.player, this.hud, this.onItemPickup);
+        if (!d.alive) {
+          this.group.remove(d.mesh);
+          this.drops.splice(i, 1);
+        }
+      }
+      return;
     }
+
+    const nowNight = this.isNightTime();
     this.wasNight = nowNight;
 
     let sheepCount = 0;
+    let wolfCount = 0;
     let monsterCount = 0;
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
 
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
-      if (!m.alive) {
+      const distSq = (m.position.x - px) ** 2 + (m.position.z - pz) ** 2;
+      if (!m.alive || distSq > 58 * 58) {
+        if (m.alive) this.group.remove(m.root);
         this.mobs.splice(i, 1);
         continue;
       }
+
       if (m.kind === 'sheep') {
         sheepCount++;
         m.update(dt, this.player, this.camera);
+      } else if (m.kind === 'wolf') {
+        wolfCount++;
+        m.update(dt, this.player, this.camera, this._tmpVec, this.mobs, (killedSheep) => {
+          this.spawnDrop(FOOD_RAW_MEAT, 1, killedSheep.position.x, killedSheep.position.y + 0.5, killedSheep.position.z);
+        });
       } else {
         monsterCount++;
         m.update(dt, this.player, this.camera, this._tmpVec);
+      }
+
+      // 3D entity footstep and vocalization sounds
+      if (this.onMobSound) {
+        m._stepSoundTimer = (m._stepSoundTimer ?? Math.random() * 0.4) - dt;
+        const speed = Math.hypot(m.velocity.x, m.velocity.z);
+        if (speed > 0.35 && m.onGround && m._stepSoundTimer <= 0) {
+          m._stepSoundTimer = 0.42;
+          this.onMobSound('footstep', m.position.x, m.position.y, m.position.z, 0.28);
+        }
+
+        m._vocalTimer = (m._vocalTimer ?? 3 + Math.random() * 8) - dt;
+        if (m._vocalTimer <= 0) {
+          m._vocalTimer = 6 + Math.random() * 10;
+          this.onMobSound(
+            m.kind === 'sheep' ? 'sheep' : 'predator',
+            m.position.x,
+            m.position.y + 0.8,
+            m.position.z,
+            0.48
+          );
+        }
       }
     }
 
@@ -939,11 +1288,12 @@ export class MobManager {
       this.spawnTreeApple();
     }
 
-    // Gently maintain population over time (monsters only spawn at night)
+    // Gently maintain prey and predator population around player
     this.respawnTimer -= dt;
     if (this.respawnTimer <= 0) {
-      this.respawnTimer = 8;
-      if (sheepCount < this.maxSheep) this.spawnSheep(12);
+      this.respawnTimer = 4;
+      if (sheepCount < this.maxSheep) this.spawnSheep(10);
+      if (!nowNight && wolfCount < this.maxWolves) this.spawnWolf(16);
       if (nowNight && monsterCount < this.maxMonsters) this.spawnMonster(15);
     }
   }

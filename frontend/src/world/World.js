@@ -229,7 +229,7 @@ export class World {
     return this.streamingChunks.has(`${cx},${cz}`);
   }
 
-  setChunkData(cx, cz, uint8Data) {
+  setChunkData(cx, cz, uint8Data, immediate = false) {
     if (!this.streamingMode) return;
     const key = `${cx},${cz}`;
     let chunk = this.streamingChunks.get(key);
@@ -238,7 +238,11 @@ export class World {
       this.streamingChunks.set(key, chunk);
     }
     chunk.data.set(uint8Data);
-    this.buildChunkMesh(chunk);
+    if (immediate) {
+      this.buildChunkMesh(chunk);
+    } else {
+      this.dirtyChunks.add(key);
+    }
   }
 
   unloadFarChunks(centerCx, centerCz, keepRadius = 5) {
@@ -314,7 +318,52 @@ export class World {
     if (lx === 15) this.markDirty(cx + 1, cz);
     if (lz === 0) this.markDirty(cx, cz - 1);
     if (lz === 15) this.markDirty(cx, cz + 1);
+
+    // If a block was mined adjacent to or below water, flood water into the empty space at the same level
+    if (type === AIR && recordMod && y <= WATER_LEVEL) {
+      const hasWaterNeighbor =
+        this.getBlock(x + 1, y, z) === WATER ||
+        this.getBlock(x - 1, y, z) === WATER ||
+        this.getBlock(x, y, z + 1) === WATER ||
+        this.getBlock(x, y, z - 1) === WATER ||
+        this.getBlock(x, y + 1, z) === WATER;
+      if (hasWaterNeighbor) {
+        this.fillWaterFrom(x, y, z);
+      }
+    }
     return true;
+  }
+
+  fillWaterFrom(startX, startY, startZ, maxBlocks = 128) {
+    const queue = [[startX, startY, startZ]];
+    const visited = new Set([`${startX},${startY},${startZ}`]);
+    let filled = 0;
+
+    while (queue.length > 0 && filled < maxBlocks) {
+      const [wx, wy, wz] = queue.shift();
+      if (wy < 0 || wy > WATER_LEVEL) continue;
+      if (this.getBlock(wx, wy, wz) !== AIR) continue;
+
+      this.setBlock(wx, wy, wz, WATER, true);
+      filled++;
+
+      const neighbors = [
+        [wx + 1, wy, wz],
+        [wx - 1, wy, wz],
+        [wx, wy, wz + 1],
+        [wx, wy, wz - 1],
+        [wx, wy - 1, wz],
+      ];
+      for (const [nx, ny, nz] of neighbors) {
+        if (ny < 0 || ny > WATER_LEVEL) continue;
+        const k = `${nx},${ny},${nz}`;
+        if (visited.has(k)) continue;
+        visited.add(k);
+        if (this.getBlock(nx, ny, nz) === AIR) {
+          queue.push([nx, ny, nz]);
+        }
+      }
+    }
   }
 
   harvestBerryBush(x, y, z) {
@@ -767,7 +816,7 @@ export class World {
     }
 
     if (this.dirtyChunks.size === 0) return;
-    let budget = 3;
+    let budget = this.streamingMode ? 8 : 3;
     for (const key of this.dirtyChunks) {
       this.dirtyChunks.delete(key);
       const chunk = this.streamingMode ? this.streamingChunks.get(key) : this.chunks[key];

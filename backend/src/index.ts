@@ -5,8 +5,8 @@ import { config } from './config.js';
 import { closeDatabase, initDatabase } from './db/mongo.js';
 import { ensureMapsDir } from './utils/mapStorage.js';
 import authRoutes from './routes/auth.js';
-import playerRoutes from './routes/player.js';
-import mapRoutes from './routes/maps.js';
+import { createPlayerRouter } from './routes/player.js';
+import { createAdminRouter } from './routes/admin.js';
 import { GameServer } from './ws/GameServer.js';
 
 async function bootstrap(): Promise<void> {
@@ -14,28 +14,31 @@ async function bootstrap(): Promise<void> {
   await initDatabase();
 
   const app = express();
-  app.use(cors({ origin: config.corsOrigin, credentials: true }));
+  const allowedOrigins = config.corsOrigin.split(',').map((s) => s.trim()).filter(Boolean);
+  app.use(cors({ origin: allowedOrigins.length > 1 ? allowedOrigins : allowedOrigins[0], credentials: true }));
   app.use(express.json({ limit: '1mb' }));
+
+  const server = http.createServer(app);
+  const gameServer = new GameServer(server);
+  await gameServer.init();
 
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
       service: 'voxel-sandbox-backend',
+      mapId: config.serverMapId,
       tickRateHz: config.tickRateHz,
       interestRadius: config.interestRadius,
     });
   });
 
   app.use('/api/auth', authRoutes);
-  app.use('/api/player', playerRoutes);
-  app.use('/api/maps', mapRoutes);
-
-  const server = http.createServer(app);
-  const gameServer = new GameServer(server);
+  app.use('/api/player', createPlayerRouter(gameServer.room));
+  app.use('/api/admin', createAdminRouter(gameServer.room));
 
   server.listen(config.port, () => {
     console.log(`[backend] Main game & auth server listening on http://localhost:${config.port}`);
-    console.log(`[backend] WebSocket streaming endpoint at ws://localhost:${config.port}/ws`);
+    console.log(`[backend] Single world "${config.serverMapId}" streaming at ws://localhost:${config.port}/ws`);
   });
 
   const shutdown = async () => {

@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { v4 as uuidv4 } from 'uuid';
 import { config } from '../config.js';
@@ -8,10 +9,18 @@ import { signToken } from '../middleware/auth.js';
 const router = Router();
 const googleClient = new OAuth2Client(config.googleClientId);
 
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
 function formatPlayer(doc: PlayerDoc) {
   return {
     id: doc.id,
-    email: doc.email,
+    username: doc.username || doc.email || doc.id,
+    role: doc.role || 'general',
     displayName: doc.displayName,
     characterConfig: doc.characterConfig,
     profileCompleted: Boolean(doc.profileCompleted),
@@ -19,9 +28,68 @@ function formatPlayer(doc: PlayerDoc) {
 }
 
 /**
+ * POST /api/auth/login
+ * Body: { username: string, password: string }
+ * Username/password login ONLY works for the .env OWNER_USERNAME + OWNER_PASSWORD credentials.
+ */
+router.post('/login', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { username, password } = req.body as { username?: string; password?: string };
+    const cleanUser = typeof username === 'string' ? username.trim() : '';
+    const cleanPass = typeof password === 'string' ? password : '';
+
+    if (!config.ownerUsername || !config.ownerPassword) {
+      res.status(500).json({ error: 'Owner credentials are not configured in .env' });
+      return;
+    }
+
+    if (!safeEqual(cleanUser, config.ownerUsername) || !safeEqual(cleanPass, config.ownerPassword)) {
+      res.status(401).json({ error: 'Invalid credentials (username/password is for server owner only)' });
+      return;
+    }
+
+    const col = playersCol();
+    let ownerDoc: PlayerDoc | null = await col.findOne({ role: 'owner' });
+    if (!ownerDoc) {
+      const now = new Date();
+      const newOwner: PlayerDoc = {
+        id: uuidv4(),
+        username: config.ownerUsername,
+        googleSub: null,
+        email: null,
+        role: 'owner',
+        displayName: config.ownerUsername,
+        characterConfig: null,
+        profileCompleted: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await col.insertOne(newOwner);
+      ownerDoc = newOwner;
+    } else if (ownerDoc.username !== config.ownerUsername) {
+      await col.updateOne(
+        { id: ownerDoc.id },
+        { $set: { username: config.ownerUsername, updatedAt: new Date() } }
+      );
+      ownerDoc.username = config.ownerUsername;
+    }
+
+    const token = signToken({ playerId: ownerDoc.id, username: ownerDoc.username });
+    res.json({
+      token,
+      player: formatPlayer(ownerDoc),
+      needsCharacterSetup: !Boolean(ownerDoc.profileCompleted),
+    });
+  } catch (err) {
+    console.error('Owner login error:', err);
+    res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+/**
  * POST /api/auth/google
  * Body: { idToken: string }
- * Verifies Google ID token, upserts player in MongoDB, returns JWT + profile status.
+ * Players sign in with Google (role defaults to 'general', or keeps 'admin' if promoted by owner).
  */
 router.post('/google', async (req: Request, res: Response): Promise<void> => {
   try {
@@ -63,8 +131,10 @@ router.post('/google', async (req: Request, res: Response): Promise<void> => {
       const now = new Date();
       const newPlayer: PlayerDoc = {
         id: uuidv4(),
+        username: payload.email,
         googleSub: payload.sub,
         email: payload.email,
+        role: 'general',
         displayName: payload.name ?? null,
         characterConfig: null,
         profileCompleted: false,
@@ -75,7 +145,7 @@ router.post('/google', async (req: Request, res: Response): Promise<void> => {
       playerDoc = newPlayer;
     }
 
-    const token = signToken({ playerId: playerDoc.id, email: playerDoc.email });
+    const token = signToken({ playerId: playerDoc.id, username: playerDoc.username || payload.email });
     res.json({
       token,
       player: formatPlayer(playerDoc),
@@ -84,52 +154,6 @@ router.post('/google', async (req: Request, res: Response): Promise<void> => {
   } catch (err) {
     console.error('Google auth error:', err);
     res.status(401).json({ error: 'Google authentication failed' });
-  }
-});
-
-/**
- * POST /api/auth/dev
- * Body: { email: string, displayName?: string }
- * Local development bypass when DEV_AUTH_BYPASS=true.
- */
-router.post('/dev', async (req: Request, res: Response): Promise<void> => {
-  if (!config.devAuthBypass) {
-    res.status(403).json({ error: 'Dev auth bypass is disabled' });
-    return;
-  }
-
-  try {
-    const { email, displayName } = req.body as { email?: string; displayName?: string };
-    const cleanEmail = (email || 'dev@local.test').trim().toLowerCase();
-
-    const col = playersCol();
-    let playerDoc: PlayerDoc | null = await col.findOne({ email: cleanEmail });
-
-    if (!playerDoc) {
-      const now = new Date();
-      const newPlayer: PlayerDoc = {
-        id: uuidv4(),
-        googleSub: null,
-        email: cleanEmail,
-        displayName: displayName?.trim() || null,
-        characterConfig: null,
-        profileCompleted: false,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await col.insertOne(newPlayer);
-      playerDoc = newPlayer;
-    }
-
-    const token = signToken({ playerId: playerDoc.id, email: playerDoc.email });
-    res.json({
-      token,
-      player: formatPlayer(playerDoc),
-      needsCharacterSetup: !Boolean(playerDoc.profileCompleted),
-    });
-  } catch (err) {
-    console.error('Dev auth error:', err);
-    res.status(500).json({ error: 'Dev authentication failed' });
   }
 });
 

@@ -18,10 +18,11 @@ export { TOOL_PICKAXE, TOOL_HOE, TOOL_STONE_PICKAXE, TOOL_STONE_HOE };
  * on a first-person camera arm viewmodel.
  */
 export class HeldItem {
-  constructor(world, rightArmPivot, camera, armTexture) {
+  constructor(world, rightArmPivot, camera, armTexture, leftArmPivot = null) {
     this.world = world;
     this.camera = camera;
     this.currentItem = null;
+    this.leftHandTorchEnabled = false;
 
     /* Shared materials for 3D tools & torch */
     this.woodMat = new THREE.MeshLambertMaterial({ color: 0x7c5229 });
@@ -59,12 +60,39 @@ export class HeldItem {
     this.fpMount.position.set(-0.04, 0.04, -0.12);
     this.fpSwingPivot.add(this.fpMount);
 
+    /* ---------------- Left-hand (off-hand) Torch ---------------- */
+    this.tpLeftTorch = this.buildTorchMesh();
+    this.tpLeftTorch.position.set(0.0, -0.52, -0.14);
+    this.tpLeftTorch.rotation.set(0.25, 0, 0);
+    this.tpLeftTorch.visible = false;
+    if (leftArmPivot) leftArmPivot.add(this.tpLeftTorch);
+
+    this.fpLeftRoot = new THREE.Group();
+    this.fpLeftRoot.position.set(-0.46, -0.44, -0.62);
+    this.fpLeftRoot.rotation.set(0.18, 0.28, -0.08);
+    this.fpLeftRoot.visible = false;
+    camera.add(this.fpLeftRoot);
+
+    const fpLeftArm = new THREE.Mesh(fpArmGeo, fpArmMat);
+    fpLeftArm.position.set(-0.06, -0.16, 0.12);
+    fpLeftArm.rotation.set(-0.95, -0.12, 0.18);
+    this.fpLeftRoot.add(fpLeftArm);
+
+    const fpLeftTorch = this.buildTorchMesh();
+    fpLeftTorch.position.set(0.04, 0.04, -0.12);
+    this.fpLeftRoot.add(fpLeftTorch);
+
     /* Caches for 3D tool/torch/food/block meshes */
     this.tpMeshes = new Map();
     this.fpMeshes = new Map();
     this.foodMaterials = new Map();
 
     this.setItem(TOOL_PICKAXE);
+  }
+
+  setLeftHandTorch(enabled) {
+    this.leftHandTorchEnabled = Boolean(enabled);
+    this.tpLeftTorch.visible = this.leftHandTorchEnabled;
   }
 
   /* ------------------------------------------------------------------ */
@@ -258,12 +286,18 @@ export class HeldItem {
     onGround,
     dead
   }) {
+    this.fpLeftRoot.visible = this.leftHandTorchEnabled && !thirdPerson && !dead;
+    this.tpLeftTorch.visible = this.leftHandTorchEnabled && thirdPerson && !dead;
+
     this.fpRoot.visible = !thirdPerson && !dead;
     if (!this.fpRoot.visible) return;
 
     const bobAmp = moving && onGround ? 0.028 : 0.006;
     const bobX = Math.cos(walkTime) * bobAmp;
     const bobY = Math.abs(Math.sin(walkTime)) * bobAmp * 1.4;
+    if (this.fpLeftRoot.visible) {
+      this.fpLeftRoot.position.set(-0.46 - bobX * 0.7, -0.44 - bobY * 0.7, -0.62);
+    }
 
     let offsetX = bobX;
     let offsetY = -bobY;

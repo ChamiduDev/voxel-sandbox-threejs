@@ -57,7 +57,7 @@ export class DayNightWeather {
     /* ---------------- Sky / Fog ---------------- */
     this.skyColor = new THREE.Color(0x87c9ee);
     scene.background = this.skyColor;
-    scene.fog = new THREE.FogExp2(0x87c9ee, 0.0095);
+    scene.fog = new THREE.FogExp2(0x87c9ee, 0.0175);
 
     this._cNight = new THREE.Color(0x050a18);
     this._cDusk = new THREE.Color(0xf2843c);
@@ -296,21 +296,21 @@ export class DayNightWeather {
     this.flashLight.intensity = outdoorFlash * 6;
     this.flashLight.color.setHex(0xe8f0ff);
 
-    /* ---- Exponential height fog (keeps horizon illusion for large chunks without thickening up close) ---- */
-    const heightAttenuation = Math.max(0.55, 1 - Math.max(0, playerPos.y - 24) * 0.008);
-    const outdoorDensity = (0.0095 + storm * 0.0075) * heightAttenuation;
-    this.scene.fog.density = THREE.MathUtils.lerp(outdoorDensity, 0.045, sf);
+    /* ---- Exponential height fog (hides chunk loading edges at ~144 blocks while staying crisp nearby) ---- */
+    const heightAttenuation = Math.max(0.72, 1 - Math.max(0, playerPos.y - 24) * 0.005);
+    const outdoorDensity = (0.0175 + storm * 0.009) * heightAttenuation;
+    this.scene.fog.density = THREE.MathUtils.lerp(outdoorDensity, 0.048, sf);
 
     /* ---- Rain (hidden when sheltered or underground) ---- */
     this.updateRain(dt, playerPos, outdoorFlash);
 
-    /* ---- Clouds ---- */
+    /* ---- Clouds (centered around playerPos so they stay visible across 8KM world) ---- */
     const windSpeed = 1.4 + storm * 9;
     for (let i = 0; i < this.cloudCount; i++) {
       const c = this.clouds[i];
       c.x += windSpeed * dt;
       if (c.x > 150) c.x -= 300;
-      this._cloudDummy.position.set(c.x, c.y, c.z);
+      this._cloudDummy.position.set(playerPos.x + c.x, c.y, playerPos.z + c.z);
       this._cloudDummy.scale.set(c.s, 1, c.s);
       this._cloudDummy.rotation.y = c.r + Math.sin(performance.now() * 0.0002 + i) * 0.05;
       this._cloudDummy.updateMatrix();

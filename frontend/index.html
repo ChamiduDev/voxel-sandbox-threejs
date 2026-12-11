@@ -342,6 +342,21 @@
     }
     #main-menu .offline-btn:hover { background: rgba(255,255,255,0.16); color: #fff; }
 
+    /* ---------- Bottom-right Location / FPS / Ping HUD ---------- */
+    #debug-hud {
+      position: fixed; right: 14px; bottom: 14px; z-index: 6;
+      background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 4px; padding: 6px 10px; color: #e2e8f0;
+      font-size: 12px; line-height: 1.5; text-align: right;
+      pointer-events: none; text-shadow: 1px 1px 0 #000;
+    }
+    #in-game-admin-overlay {
+      position: fixed; inset: 0; z-index: 28;
+      background: rgba(4, 8, 14, 0.68);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #in-game-admin-overlay.hidden { display: none; }
+
     /* ---------- Overlay ---------- */
     #overlay, #death-overlay {
       position: fixed; inset: 0; background: rgba(4,8,14,.82);
@@ -391,6 +406,7 @@
     <button class="hud-btn" id="hud-save-btn">[F5] Save</button>
     <button class="hud-btn" id="freeze-time-btn">[G] Time: Live</button>
     <button class="hud-btn" id="freeze-weather-btn">[H] Weather: Live</button>
+    <button class="hud-btn" id="torch-hand-btn">[L] Torch: OFF</button>
   </div>
   <div id="hud-toast"></div>
 
@@ -410,6 +426,9 @@
   </div>
 
   <div id="hotbar"></div>
+
+  <div id="debug-hud">XYZ: 0 / 0 / 0<br />FPS: 0 · Ping: Offline</div>
+  <div id="in-game-admin-overlay" class="hidden"></div>
 
   <div id="crafting-overlay" class="hidden">
     <div id="crafting-panel">
@@ -438,7 +457,13 @@
 
   <div id="main-menu">
     <h1>VOXEL SANDBOX</h1>
-    <div class="subtitle">SIGN IN WITH GOOGLE TO CREATE OR JOIN A WORLD</div>
+    <div class="subtitle">SIGN IN TO ENTER THE WORLD</div>
+    <div id="resource-sync-wrap" style="width:440px; max-width:92vw; margin-bottom:10px; text-align:left;">
+      <div id="resource-sync-label" style="font-size:11px; color:#93c5fd; margin-bottom:4px;">Checking sound resources...</div>
+      <div style="width:100%; height:8px; background:rgba(255,255,255,0.1); border-radius:4px; overflow:hidden; border:1px solid rgba(255,255,255,0.2);">
+        <div id="resource-sync-fill" style="width:0%; height:100%; background:linear-gradient(90deg,#4ade80,#38bdf8); transition:width 0.15s;"></div>
+      </div>
+    </div>
     <div id="mp-auth-root"></div>
     <button class="offline-btn" id="offline-play-btn">PLAY OFFLINE (SINGLEPLAYER)</button>
   </div>

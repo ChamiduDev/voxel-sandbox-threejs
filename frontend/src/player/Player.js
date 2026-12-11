@@ -15,6 +15,8 @@ export class Player {
 
     this.yaw = 0;
     this.pitch = 0;
+    this.cameraYaw = 0;
+    this.cameraPitch = 0;
 
     this.width = 0.6;
     this.height = 1.8;
@@ -24,6 +26,8 @@ export class Player {
     this.inWater = false;
     this.thirdPerson = false;
     this.godMode = false;
+    this.immuneMode = false;
+    this.leftHandTorch = false;
 
     /* Health & combat state */
     this.maxHp = 20;
@@ -51,7 +55,7 @@ export class Player {
     scene.add(this.model);
 
     /* Visible 3D held tool / block (attached to rightArmPivot + 1st-person camera) */
-    this.heldItem = new HeldItem(world, this.parts.rightArmPivot, camera, armTexture);
+    this.heldItem = new HeldItem(world, this.parts.rightArmPivot, camera, armTexture, this.parts.leftArmPivot);
 
     /* Scratch vectors to avoid per-frame allocations */
     this._forward = new THREE.Vector3();
@@ -145,8 +149,19 @@ export class Player {
     return this.godMode;
   }
 
+  toggleLeftHandTorch() {
+    this.leftHandTorch = !this.leftHandTorch;
+    this.heldItem.setLeftHandTorch(this.leftHandTorch);
+    return this.leftHandTorch;
+  }
+
+  toggleImmuneMode() {
+    this.immuneMode = !this.immuneMode;
+    return this.immuneMode;
+  }
+
   takeDamage(amount, knockbackDir = null) {
-    if (this.godMode || this.dead || this.invulnTimer > 0 || amount <= 0) return false;
+    if (this.godMode || this.immuneMode || this.dead || this.invulnTimer > 0 || amount <= 0) return false;
 
     this.hp = Math.max(0, this.hp - amount);
     this.invulnTimer = 0.85;
@@ -205,6 +220,8 @@ export class Player {
     this.velocity.set(0, 0, 0);
     this.yaw = 0;
     this.pitch = 0;
+    this.cameraYaw = 0;
+    this.cameraPitch = 0;
     this.thirdPerson = false;
     this.swingTimer = 0;
     this.eatTimer = 0;
@@ -288,8 +305,9 @@ export class Player {
       return;
     }
 
-    this._forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    this._right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const activeYaw = this.thirdPerson ? this.cameraYaw : this.yaw;
+    this._forward.set(-Math.sin(activeYaw), 0, -Math.cos(activeYaw));
+    this._right.set(Math.cos(activeYaw), 0, -Math.sin(activeYaw));
 
     let mx = 0, mz = 0;
     if (input.forward) { mx += this._forward.x; mz += this._forward.z; }
@@ -299,7 +317,21 @@ export class Player {
 
     const len = Math.hypot(mx, mz);
     this.moving = len > 0.001;
-    if (len > 0.001) { mx /= len; mz /= len; }
+    if (len > 0.001) {
+      mx /= len;
+      mz /= len;
+      if (this.thirdPerson) {
+        const targetYaw = Math.atan2(-mx, -mz);
+        let diff = targetYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, dt * 14);
+      }
+    }
+    if (!this.thirdPerson) {
+      this.yaw = this.cameraYaw;
+      this.pitch = this.cameraPitch;
+    }
 
     // Water check (torso level)
     const feetBlock = this.world.getBlock(
@@ -336,8 +368,16 @@ export class Player {
       if (this.inWater) {
         this.velocity.y += 14 * dt;                       // buoyancy
         this.velocity.y -= 9 * dt;                        // gravity
-        this.velocity.y = Math.max(-3.2, Math.min(3.2, this.velocity.y));
-        if (input.jump) this.velocity.y = 3.2;
+        this.velocity.y = Math.max(-3.2, Math.min(4.2, this.velocity.y));
+        if (input.jump) {
+          const headInWater = this.world.getBlock(
+            Math.floor(this.position.x),
+            Math.floor(this.position.y + 1.05),
+            Math.floor(this.position.z)
+          ) === WATER;
+          // At the water surface, give enough vertical boost to climb onto 1-block shoreline edges
+          this.velocity.y = headInWater ? 4.2 : 7.4;
+        }
       } else {
         this.velocity.y -= 30 * dt;
         if (this.velocity.y < -55) this.velocity.y = -55;
@@ -410,7 +450,7 @@ export class Player {
       rightArmPivot.rotation.z = 0;
     }
 
-    leftArmPivot.rotation.x = legSwing * 0.8;
+    leftArmPivot.rotation.x = this.leftHandTorch ? -0.45 + legSwing * 0.25 : legSwing * 0.8;
     leftArmPivot.rotation.z = 0;
 
     // Idle breathing
@@ -428,10 +468,12 @@ export class Player {
   /*  Camera                                                            */
   /* ------------------------------------------------------------------ */
   getLookDir(out) {
+    const yaw = this.thirdPerson ? this.cameraYaw : this.yaw;
+    const pitch = this.thirdPerson ? this.cameraPitch : this.pitch;
     out.set(
-      -Math.sin(this.yaw) * Math.cos(this.pitch),
-      Math.sin(this.pitch),
-      -Math.cos(this.yaw) * Math.cos(this.pitch)
+      -Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch)
     );
     return out;
   }
@@ -451,23 +493,31 @@ export class Player {
       const dir = this._dir;
       this.getLookDir(dir);
 
+      // Over-the-right-shoulder offset: keeps crosshair centered while placing player slightly left
+      const shoulderOffset = 0.65;
+      const rightX = Math.cos(this.cameraYaw) * shoulderOffset;
+      const rightZ = -Math.sin(this.cameraYaw) * shoulderOffset;
+      const targetX = eye.x + rightX;
+      const targetY = eye.y + 0.12;
+      const targetZ = eye.z + rightZ;
+
       let dist = 4.2;
       const step = 0.12;
       for (let d = 0.4; d <= 4.2; d += step) {
-        const px = eye.x - dir.x * d;
-        const py = eye.y - dir.y * d;
-        const pz = eye.z - dir.z * d;
+        const px = targetX - dir.x * d;
+        const py = targetY - dir.y * d;
+        const pz = targetZ - dir.z * d;
         const def = BLOCK_DEFS[this.world.getBlock(Math.floor(px), Math.floor(py), Math.floor(pz))];
         if (def && def.solid) { dist = Math.max(0.6, d - 0.25); break; }
         dist = d;
       }
 
       this.camera.position.set(
-        eye.x - dir.x * dist,
-        eye.y - dir.y * dist,
-        eye.z - dir.z * dist
+        targetX - dir.x * dist,
+        targetY - dir.y * dist,
+        targetZ - dir.z * dist
       );
-      this.camera.lookAt(eye);
+      this.camera.lookAt(targetX, targetY, targetZ);
       this.camera.rotation.order = 'YXZ';
     } else {
       this.camera.position.copy(eye);

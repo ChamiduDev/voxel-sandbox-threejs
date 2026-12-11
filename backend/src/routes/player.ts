@@ -2,8 +2,11 @@ import { Router, Response } from 'express';
 import { playersCol } from '../db/mongo.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
 import { CharacterConfig } from '../types.js';
+import { config } from '../config.js';
+import { MapRoom } from '../ws/MapRoom.js';
 
-const router = Router();
+export function createPlayerRouter(room: MapRoom): Router {
+  const router = Router();
 
 router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
@@ -16,10 +19,17 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response):
     res.json({
       player: {
         id: doc.id,
-        email: doc.email,
+        username: doc.username,
+        role: doc.role || 'general',
         displayName: doc.displayName,
         characterConfig: doc.characterConfig,
+        savedState: doc.savedState || null,
         profileCompleted: Boolean(doc.profileCompleted),
+      },
+      world: {
+        id: config.serverMapId,
+        mapServerUrl: config.mapServerUrl,
+        paused: room.isPaused(),
       },
     });
   } catch (err) {
@@ -69,7 +79,8 @@ router.put('/character', requireAuth, async (req: AuthenticatedRequest, res: Res
     res.json({
       player: {
         id: req.user!.playerId,
-        email: req.user!.email,
+        username: req.user!.username,
+        role: req.user!.role,
         displayName: cleanName,
         characterConfig: sanitizedConfig,
         profileCompleted: true,
@@ -81,4 +92,5 @@ router.put('/character', requireAuth, async (req: AuthenticatedRequest, res: Res
   }
 });
 
-export default router;
+  return router;
+}

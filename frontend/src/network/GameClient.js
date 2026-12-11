@@ -1,19 +1,26 @@
 import * as THREE from 'three';
+import { ResourceManager } from './ResourceManager.js';
+import { createPlayerTextures } from '../world/Textures.js';
+import { BLOCK_DEFS } from '../world/World.js';
 
-const DEFAULT_BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+const DEFAULT_BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:12046';
 
 export class GameClient {
-  constructor({ scene, world, player, environment, hud }) {
+  constructor({ scene, world, player, environment, hud, mobManager = null, torchManager = null }) {
     this.scene = scene;
     this.world = world;
     this.player = player;
     this.environment = environment;
     this.hud = hud;
+    this.mobManager = mobManager;
+    this.torchManager = torchManager;
+    this.resources = new ResourceManager();
 
     this.backendUrl = DEFAULT_BACKEND_URL;
-    this.mapServerUrl = import.meta.env.VITE_MAP_SERVER_URL || 'http://localhost:4001';
+    this.mapServerUrl = import.meta.env.VITE_MAP_SERVER_URL || 'http://localhost:12047';
     this.token = localStorage.getItem('voxel_auth_token') || null;
     this.user = null;
+    this.worldInfo = { id: 'main-world', mapServerUrl: this.mapServerUrl };
     this.currentMap = null;
 
     this.ws = null;
@@ -21,26 +28,92 @@ export class GameClient {
     this.sendTimer = 0;
     this.sendInterval = 1 / 20;
     this.seq = 0;
+    this.pingMs = null;
+    this.pingTimer = 0;
+    this.onlinePlayers = [];
+    this.onOnlinePlayersUpdate = null;
+    this.onServerPaused = null;
     this.lastStreamCx = null;
     this.lastStreamCz = null;
-    this.fetchingChunks = false;
+    this.chunkAbortController = null;
 
     // Remote players rendered as simple colored voxel avatars, interpolated between backend ticks
     this.remoteGroup = new THREE.Group();
     this.remoteGroup.name = 'remote-players-group';
     this.scene.add(this.remoteGroup);
     this.remotePlayers = new Map();
+    this.syncedDropIds = new Set();
+    this.entitySyncTimer = 0;
 
-    // Forward local block edits to backend without modifying World.js
+    if (this.mobManager) {
+      this.mobManager.onAttackEntity = (entityId, damage) => {
+        this.sendJson({ type: 'attack_entity', entityId, damage });
+      };
+    }
+
+    // Hook mobManager.spawnDrop so dropped items sync across all players on the map
+    if (this.mobManager && typeof this.mobManager.spawnDrop === 'function') {
+      const origSpawnDrop = this.mobManager.spawnDrop.bind(this.mobManager);
+      this.mobManager.spawnDrop = (type, count, x, y, z, netId = null) => {
+        const drop = origSpawnDrop(type, count, x, y, z);
+        if (drop) {
+          drop.netId = netId || `${this.user?.id || 'local'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          this.syncedDropIds.add(drop.netId);
+          if (!netId && this.connected) {
+            this.sendJson({ type: 'drop_spawn', id: drop.netId, itemType: type, count, x, y, z });
+          }
+        }
+        return drop;
+      };
+    }
+
+    // Forward local block edits to backend and play synced SFX without modifying World.js
     this.applyingRemote = false;
     const origSetBlock = this.world.setBlock.bind(this.world);
     this.world.setBlock = (x, y, z, type, recordMod = true) => {
       const changed = origSetBlock(x, y, z, type, recordMod);
-      if (changed && !this.applyingRemote && recordMod && this.connected) {
-        this.sendBlockChange(x, y, z, type);
+      if (changed && !this.applyingRemote && recordMod) {
+        void this.resources.play3D(
+          type === 0 ? 'mine' : 'place',
+          x + 0.5,
+          y + 0.5,
+          z + 0.5,
+          0.5
+        );
+        if (this.connected) {
+          this.sendBlockChange(x, y, z, type);
+        }
       }
       return changed;
     };
+
+    // Play mining sound when player swings tool/hand (mob hits already play 'hurt' via MobManager)
+    if (typeof this.player.swing === 'function') {
+      const origSwing = this.player.swing.bind(this.player);
+      this.player.swing = () => {
+        origSwing();
+        void this.resources.play3D(
+          'mine',
+          this.player.position.x,
+          this.player.position.y + 1.2,
+          this.player.position.z,
+          0.4
+        );
+      };
+    }
+
+    // Play 3D sounds for blocks in GameClient
+    const prevSetBlock = this.world.setBlock;
+    // Also update 3D audio listener & ambience in update(dt)
+    void this.syncResources();
+  }
+
+  async syncResources() {
+    try {
+      await this.resources.syncWithServer(this.mapServerUrl);
+    } catch (err) {
+      console.warn('[GameClient] Resource sync skipped:', err.message);
+    }
   }
 
   getHeaders() {
@@ -61,6 +134,25 @@ export class GameClient {
     return data;
   }
 
+  isAdminOrOwner() {
+    return this.user?.role === 'owner' || this.user?.role === 'admin';
+  }
+
+  isOwner() {
+    return this.user?.role === 'owner';
+  }
+
+  async login(username, password) {
+    const data = await this.apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    this.token = data.token;
+    this.user = data.player;
+    localStorage.setItem('voxel_auth_token', data.token);
+    return data;
+  }
+
   async loginWithGoogle(idToken) {
     const data = await this.apiFetch('/api/auth/google', {
       method: 'POST',
@@ -77,6 +169,10 @@ export class GameClient {
     try {
       const data = await this.apiFetch('/api/player/me');
       this.user = data.player;
+      if (data.world) {
+        this.worldInfo = data.world;
+        if (data.world.mapServerUrl) this.mapServerUrl = data.world.mapServerUrl;
+      }
       return data.player;
     } catch {
       this.logout();
@@ -101,28 +197,35 @@ export class GameClient {
     return data.player;
   }
 
-  async listMaps() {
-    const data = await this.apiFetch('/api/maps');
-    if (data.mapServerUrl) this.mapServerUrl = data.mapServerUrl;
-    return data.maps;
+  async getAdminPlayers() {
+    const data = await this.apiFetch('/api/admin/players');
+    return data.players || [];
   }
 
-  async createMap(name, passcode = '') {
-    const data = await this.apiFetch('/api/maps', {
-      method: 'POST',
-      body: JSON.stringify({ name, passcode }),
+  async setPlayerRole(playerId, role) {
+    return this.apiFetch(`/api/admin/players/${encodeURIComponent(playerId)}/role`, {
+      method: 'PUT',
+      body: JSON.stringify({ role }),
     });
-    if (data.mapServerUrl) this.mapServerUrl = data.mapServerUrl;
-    return data.map;
   }
 
-  async joinMapByPasscode(passcode) {
-    const data = await this.apiFetch('/api/maps/join', {
-      method: 'POST',
-      body: JSON.stringify({ passcode }),
+  async getAdminSettings() {
+    const data = await this.apiFetch('/api/admin/settings');
+    return data.environment;
+  }
+
+  async updateAdminSettings(settings) {
+    const data = await this.apiFetch('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
     });
-    if (data.mapServerUrl) this.mapServerUrl = data.mapServerUrl;
-    return data.map;
+    if (data.environment) this.applyRemoteEnvironment(data.environment);
+    return data.environment;
+  }
+
+  async enterServerWorld() {
+    const mapId = this.worldInfo?.id || 'main-world';
+    return this.enterMap({ id: mapId, name: 'Main World' });
   }
 
   /**
@@ -181,13 +284,19 @@ export class GameClient {
     return data;
   }
 
-  async fetchChunksAround(mapId, cx, cz, radius = 6) {
-    if (this.fetchingChunks) return null;
-    this.fetchingChunks = true;
+  async fetchChunksAround(mapId, cx, cz, radius = 9) {
+    if (this.chunkAbortController) {
+      this.chunkAbortController.abort();
+    }
+    const controller = new AbortController();
+    this.chunkAbortController = controller;
     try {
       const res = await fetch(
         `${this.mapServerUrl}/maps/${encodeURIComponent(mapId)}/chunks?cx=${cx}&cz=${cz}&radius=${radius}`,
-        { headers: { Authorization: `Bearer ${this.token}` } }
+        {
+          headers: { Authorization: `Bearer ${this.token}` },
+          signal: controller.signal,
+        }
       );
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -207,20 +316,39 @@ export class GameClient {
         this.world.setChunkData(ch.cx, ch.cz, bytes);
       }
       return data;
+    } catch (err) {
+      if (err?.name === 'AbortError') return null;
+      throw err;
     } finally {
-      this.fetchingChunks = false;
+      if (this.chunkAbortController === controller) {
+        this.chunkAbortController = null;
+      }
     }
   }
 
   async enterMap(map) {
     this.currentMap = map;
-    this.lastStreamCx = 256;
-    this.lastStreamCz = 256;
-    const initial = await this.fetchChunksAround(map.id, 256, 256, 6);
-    if (initial?.spawn) {
+    await this.syncResources();
+    if (this.mobManager) this.mobManager.setRemoteControlled(true);
+
+    const saved = this.user?.savedState;
+    const startX = typeof saved?.x === 'number' ? saved.x : 4096.5;
+    const startZ = typeof saved?.z === 'number' ? saved.z : 4096.5;
+    const startCx = Math.floor(startX / 16);
+    const startCz = Math.floor(startZ / 16);
+
+    this.lastStreamCx = startCx;
+    this.lastStreamCz = startCz;
+
+    // Immediate inner ring around actual start/saved location, then prefill wide 19x19 horizon
+    const initial = await this.fetchChunksAround(map.id, startCx, startCz, 4);
+    if (saved) {
+      this.applySavedPlayerState(saved);
+    } else if (initial?.spawn) {
       this.player.setSpawn(initial.spawn.x, initial.spawn.y, initial.spawn.z);
     }
     this.connectWs(map.id);
+    void this.fetchChunksAround(map.id, startCx, startCz, 9);
   }
 
   connectWs(mapId) {
@@ -228,7 +356,7 @@ export class GameClient {
     if (!this.token || !mapId) return;
 
     const wsBase = this.backendUrl.replace(/^http/i, 'ws');
-    const url = `${wsBase}/ws?token=${encodeURIComponent(this.token)}&mapId=${encodeURIComponent(mapId)}`;
+    const url = `${wsBase}/ws?token=${encodeURIComponent(this.token)}`;
     this.ws = new WebSocket(url);
 
     this.ws.addEventListener('open', () => {
@@ -236,9 +364,12 @@ export class GameClient {
       if (this.hud) this.hud.showToast(`Connected to ${this.currentMap?.name || 'Map'}`, 2.0);
     });
 
-    this.ws.addEventListener('close', () => {
+    this.ws.addEventListener('close', (ev) => {
       this.connected = false;
       this.clearRemotePlayers();
+      if (ev.code === 4008 && this.onServerPaused) {
+        this.onServerPaused(ev.reason || 'Server paused by Admin');
+      }
     });
 
     this.ws.addEventListener('message', (event) => {
@@ -270,14 +401,65 @@ export class GameClient {
       return;
     }
 
+    if (msg.type === 'pong') {
+      if (typeof msg.clientTime === 'number') {
+        this.pingMs = Math.max(1, Math.round(performance.now() - msg.clientTime));
+      }
+      return;
+    }
+
+    if (msg.type === 'teleport') {
+      if (typeof msg.x === 'number' && typeof msg.y === 'number' && typeof msg.z === 'number') {
+        this.player.position.set(msg.x, msg.y, msg.z);
+        this.player.velocity.set(0, 0, 0);
+        this.streamChunksAtPosition(msg.x, msg.z);
+        if (this.hud) this.hud.showToast(`Teleported to ${msg.x.toFixed(1)}, ${msg.y.toFixed(1)}, ${msg.z.toFixed(1)}`, 1.8);
+      }
+      return;
+    }
+
+    if (msg.type === 'admin_online_players' && Array.isArray(msg.players)) {
+      this.onlinePlayers = msg.players;
+      if (this.onOnlinePlayersUpdate) this.onOnlinePlayersUpdate(msg.players);
+      return;
+    }
+
+    if (msg.type === 'server_paused') {
+      if (this.worldInfo) this.worldInfo.paused = true;
+      if (this.onServerPaused) this.onServerPaused(msg.message || 'Server paused by Admin');
+      return;
+    }
+
+    if (msg.type === 'save_ack') {
+      if (this.hud && this._pendingSaveToast) {
+        this._pendingSaveToast = false;
+        const label =
+          msg.scope === 'owner_all'
+            ? `Saved Map + ${msg.savedPlayers || 1} Player(s) to Server!`
+            : 'Saved Player Data to Server!';
+        this.hud.showToast(label, 2.0);
+      }
+      return;
+    }
+
     if (msg.type === 'welcome') {
       if (typeof msg.tickRateHz === 'number' && msg.tickRateHz > 0) {
         this.sendInterval = 1 / msg.tickRateHz;
+      }
+      if (msg.environment) this.applyRemoteEnvironment(msg.environment);
+      if (Array.isArray(msg.torches) && this.torchManager && typeof this.torchManager.load === 'function') {
+        this.torchManager.load(msg.torches);
+      }
+      if (msg.savedState) {
+        this.applySavedPlayerState(msg.savedState);
       }
       return;
     }
 
     if (msg.type === 'tick') {
+      if (msg.environment) {
+        this.applyRemoteEnvironment(msg.environment);
+      }
       // Apply radius-filtered block changes from other players
       if (Array.isArray(msg.blockChanges)) {
         this.applyingRemote = true;
@@ -314,6 +496,51 @@ export class GameClient {
           rp.targetPos.set(p.x, p.y, p.z);
           rp.velocity.set(p.vx || 0, p.vy || 0, p.vz || 0);
           rp.targetYaw = p.yaw || 0;
+          rp.swinging = Boolean(p.swinging);
+          rp.eating = Boolean(p.eating);
+          if (rp.heldItemId !== p.heldItem) {
+            rp.heldItemId = p.heldItem ?? null;
+            this.updateRemoteHeldItem(rp, rp.heldItemId);
+          }
+        }
+      }
+
+      // Sync server-simulated entities (sheep, wolves, zombies) within radius
+      if (this.mobManager && Array.isArray(msg.entities)) {
+        this.mobManager.syncRemoteEntities(msg.entities);
+      }
+
+      // Sync dropped items within radius
+      if (this.mobManager) {
+        if (Array.isArray(msg.removedDropIds) && msg.removedDropIds.length > 0) {
+          const removedSet = new Set(msg.removedDropIds);
+          for (let i = this.mobManager.drops.length - 1; i >= 0; i--) {
+            const d = this.mobManager.drops[i];
+            if (d.netId && removedSet.has(d.netId)) {
+              this.mobManager.group.remove(d.mesh);
+              this.mobManager.drops.splice(i, 1);
+              this.syncedDropIds.delete(d.netId);
+            }
+          }
+        }
+        if (Array.isArray(msg.drops)) {
+          for (const rd of msg.drops) {
+            if (!this.syncedDropIds.has(rd.id)) {
+              this.mobManager.spawnDrop(rd.type, rd.count, rd.x, rd.y, rd.z, rd.id);
+            }
+          }
+        }
+      }
+
+      // Sync torch changes within radius
+      if (Array.isArray(msg.torchChanges) && this.torchManager) {
+        for (const tc of msg.torchChanges) {
+          if (tc.playerId === this.user?.id) continue;
+          if (tc.action === 'add' && typeof this.torchManager.placeTorch === 'function') {
+            this.torchManager.placeTorch(tc.x, tc.y, tc.z);
+          } else if (tc.action === 'remove' && typeof this.torchManager.removeTorch === 'function') {
+            this.torchManager.removeTorch(tc.x, tc.y, tc.z);
+          }
         }
       }
 
@@ -327,36 +554,221 @@ export class GameClient {
     }
   }
 
+  applyRemoteEnvironment(env) {
+    if (!this.environment || !env) return;
+    if (typeof env.time === 'number') {
+      this.environment.time = env.time % 1;
+    }
+    if (typeof env.weather === 'string' && env.weather !== this.environment.weather) {
+      this.environment.weather = env.weather;
+      if (typeof this.environment.applyWeatherTargets === 'function') {
+        this.environment.applyWeatherTargets();
+      }
+    }
+    const freezeChanged =
+      this.environment.timeFrozen !== Boolean(env.timeFrozen) ||
+      this.environment.weatherFrozen !== Boolean(env.weatherFrozen);
+    this.environment.timeFrozen = Boolean(env.timeFrozen);
+    this.environment.weatherFrozen = Boolean(env.weatherFrozen);
+    if (freezeChanged && this.hud && typeof this.hud.updateFreezeIndicators === 'function') {
+      this.hud.updateFreezeIndicators(this.environment.timeFrozen, this.environment.weatherFrozen);
+    }
+  }
+
+  sendJson(obj) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify(obj));
+  }
+
+  requestOnlinePlayers() {
+    this.sendJson({ type: 'admin_list_online' });
+  }
+
+  teleportPlayer(targetPlayerId, x, y, z) {
+    this.sendJson({ type: 'admin_teleport', targetPlayerId, x, y, z });
+  }
+
+  teleportSelf(x, y, z) {
+    this.player.position.set(x, y, z);
+    this.player.velocity.set(0, 0, 0);
+    this.streamChunksAtPosition(x, z);
+    if (this.hud) this.hud.showToast(`Teleported to ${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`, 1.6);
+  }
+
+  streamChunksAtPosition(x, z) {
+    if (!this.world.streamingMode || !this.currentMap) return;
+    const cx = Math.floor(x / 16);
+    const cz = Math.floor(z / 16);
+    if (cx === this.lastStreamCx && cz === this.lastStreamCz) return;
+    this.lastStreamCx = cx;
+    this.lastStreamCz = cz;
+    void this.fetchChunksAround(this.currentMap.id, cx, cz, 9).then((data) => {
+      if (data) this.world.unloadFarChunks(cx, cz, 11);
+    });
+  }
+
+  applySavedPlayerState(s) {
+    if (!s) return;
+    if (typeof s.x === 'number' && typeof s.y === 'number' && typeof s.z === 'number') {
+      this.player.position.set(s.x, s.y, s.z);
+      this.streamChunksAtPosition(s.x, s.z);
+    }
+    if (typeof s.yaw === 'number') {
+      this.player.yaw = s.yaw;
+      this.player.cameraYaw = s.yaw;
+    }
+    if (typeof s.pitch === 'number') {
+      this.player.pitch = s.pitch;
+      this.player.cameraPitch = s.pitch;
+    }
+    if (typeof s.maxHp === 'number' && s.maxHp > 0) this.player.maxHp = s.maxHp;
+    if (typeof s.hp === 'number') {
+      this.player.hp = Math.max(1, Math.min(this.player.maxHp, s.hp));
+    }
+    if (typeof s.thirdPerson === 'boolean') this.player.thirdPerson = s.thirdPerson;
+    this.player.dead = false;
+    this.player.velocity.set(0, 0, 0);
+    if (this.hud) {
+      this.hud.updateHealth(this.player.hp, this.player.maxHp);
+      if (s.inventory) this.hud.importInventory(s.inventory);
+    }
+  }
+
+  saveToServer(showToast = false) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this._pendingSaveToast = showToast;
+    this.sendJson({
+      type: 'save_game',
+      state: {
+        x: Number(this.player.position.x.toFixed(3)),
+        y: Number(this.player.position.y.toFixed(3)),
+        z: Number(this.player.position.z.toFixed(3)),
+        yaw: Number(this.player.yaw.toFixed(4)),
+        pitch: Number(this.player.pitch.toFixed(4)),
+        hp: this.player.hp,
+        maxHp: this.player.maxHp,
+        thirdPerson: Boolean(this.player.thirdPerson),
+        inventory: this.hud ? this.hud.exportInventory() : null,
+      },
+    });
+    return true;
+  }
+
+  sendEnvUpdate() {
+    if (!this.environment) return;
+    this.sendJson({
+      type: 'env_update',
+      time: this.environment.time,
+      weather: this.environment.weather,
+      timeFrozen: Boolean(this.environment.timeFrozen),
+      weatherFrozen: Boolean(this.environment.weatherFrozen),
+    });
+  }
+
   createRemotePlayerMesh(p) {
     const cfg = p.characterConfig || {};
+    const tex = createPlayerTextures();
     const group = new THREE.Group();
 
-    const shirtMat = new THREE.MeshLambertMaterial({ color: cfg.shirtColor || '#3b82f6' });
-    const skinMat = new THREE.MeshLambertMaterial({ color: cfg.skinColor || '#f2c29b' });
-    const pantsMat = new THREE.MeshLambertMaterial({ color: cfg.pantsColor || '#1e3a8a' });
+    const mkMat = (map, tintHex = null) =>
+      new THREE.MeshLambertMaterial({
+        map,
+        ...(tintHex ? { color: tintHex } : {}),
+      });
 
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.7, 0.24), pantsMat);
-    legs.position.y = 0.35;
-    group.add(legs);
+    const headMats = [
+      mkMat(tex.headSide),
+      mkMat(tex.headSide),
+      mkMat(tex.headTop),
+      mkMat(tex.headSide),
+      mkMat(tex.headSide),
+      mkMat(tex.face),
+    ];
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.26), shirtMat);
-    torso.position.y = 1.0;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), headMats);
+    head.position.set(0, 1.55, 0);
+    group.add(head);
+
+    const torso = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.6, 0.26),
+      mkMat(tex.body, cfg.shirtColor || null)
+    );
+    torso.position.set(0, 1.0, 0);
     group.add(torso);
 
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), skinMat);
-    head.position.y = 1.55;
-    group.add(head);
+    const armGeo = new THREE.BoxGeometry(0.22, 0.6, 0.22);
+    const armMat = mkMat(tex.arm);
+
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(-0.36, 1.28, 0);
+    const leftArm = new THREE.Mesh(armGeo, armMat);
+    leftArm.position.set(0, -0.3, 0);
+    leftArmPivot.add(leftArm);
+    group.add(leftArmPivot);
+
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.36, 1.28, 0);
+    const rightArm = new THREE.Mesh(armGeo, armMat);
+    rightArm.position.set(0, -0.3, 0);
+    rightArmPivot.add(rightArm);
+    group.add(rightArmPivot);
+
+    const legGeo = new THREE.BoxGeometry(0.24, 0.7, 0.24);
+    const legMat = mkMat(tex.leg, cfg.pantsColor || null);
+
+    const leftLegPivot = new THREE.Group();
+    leftLegPivot.position.set(-0.13, 0.7, 0);
+    const leftLeg = new THREE.Mesh(legGeo, legMat);
+    leftLeg.position.set(0, -0.35, 0);
+    leftLegPivot.add(leftLeg);
+    group.add(leftLegPivot);
+
+    const rightLegPivot = new THREE.Group();
+    rightLegPivot.position.set(0.13, 0.7, 0);
+    const rightLeg = new THREE.Mesh(legGeo, legMat);
+    rightLeg.position.set(0, -0.35, 0);
+    rightLegPivot.add(rightLeg);
+    group.add(rightLegPivot);
+
+    // Held item indicator attached to remote player's right hand
+    const heldMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.22, 0.22),
+      new THREE.MeshLambertMaterial({ color: 0xffffff })
+    );
+    heldMesh.position.set(0, -0.58, -0.14);
+    heldMesh.visible = false;
+    rightArmPivot.add(heldMesh);
 
     const scale = typeof cfg.bodyScale === 'number' ? cfg.bodyScale : 1.0;
     group.scale.setScalar(scale);
     group.position.set(p.x, p.y, p.z);
 
-    return {
+    const rp = {
       mesh: group,
+      parts: { head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, heldMesh },
+      walkTime: 0,
+      actionTime: 0,
+      swinging: Boolean(p.swinging),
+      eating: Boolean(p.eating),
+      heldItemId: p.heldItem ?? null,
       targetPos: new THREE.Vector3(p.x, p.y, p.z),
       velocity: new THREE.Vector3(p.vx || 0, p.vy || 0, p.vz || 0),
       targetYaw: p.yaw || 0,
     };
+    this.updateRemoteHeldItem(rp, rp.heldItemId);
+    return rp;
+  }
+
+  updateRemoteHeldItem(rp, itemId) {
+    const heldMesh = rp?.parts?.heldMesh;
+    if (!heldMesh) return;
+    if (itemId === null || itemId === undefined) {
+      heldMesh.visible = false;
+      return;
+    }
+    const def = BLOCK_DEFS[itemId];
+    heldMesh.material.color.setHex(def?.color ?? 0xd4a373);
+    heldMesh.visible = true;
   }
 
   sendBlockChange(x, y, z, blockType) {
@@ -380,10 +792,16 @@ export class GameClient {
       if (cx !== this.lastStreamCx || cz !== this.lastStreamCz) {
         this.lastStreamCx = cx;
         this.lastStreamCz = cz;
-        void this.fetchChunksAround(this.currentMap.id, cx, cz, 6).then(() => {
-          this.world.unloadFarChunks(cx, cz, 8);
+        void this.fetchChunksAround(this.currentMap.id, cx, cz, 9).then(() => {
+          this.world.unloadFarChunks(cx, cz, 11);
         });
       }
+    }
+
+    this.pingTimer += dt;
+    if (this.pingTimer >= 2.0) {
+      this.pingTimer = 0;
+      this.sendJson({ type: 'ping', clientTime: performance.now() });
     }
 
     this.sendTimer += dt;
@@ -404,17 +822,62 @@ export class GameClient {
           vz: Number(this.player.velocity.z.toFixed(3)),
           hp: this.player.hp,
           maxHp: this.player.maxHp,
+          heldItem: this.hud ? this.hud.getSelectedItem() : null,
+          swinging: this.player.swingTimer > 0,
+          eating: this.player.eatTimer > 0,
           godMode: Boolean(this.player.godMode),
         })
       );
     }
 
-    // Simulate/extrapolate remote players smoothly between backend ticks
+    // Simulate/extrapolate remote players smoothly between backend ticks + animate limbs
     const blend = Math.min(1, dt * 14);
     for (const rp of this.remotePlayers.values()) {
       rp.targetPos.addScaledVector(rp.velocity, dt);
       rp.mesh.position.lerp(rp.targetPos, blend);
-      rp.mesh.rotation.y += (rp.targetYaw - rp.mesh.rotation.y) * blend;
+      let yawDiff = rp.targetYaw - rp.mesh.rotation.y;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      rp.mesh.rotation.y += yawDiff * blend;
+
+      const horizSpeed = Math.hypot(rp.velocity.x, rp.velocity.z);
+      if (horizSpeed > 0.35) {
+        rp.stepTimer = (rp.stepTimer ?? 0) - dt;
+        if (rp.stepTimer <= 0) {
+          rp.stepTimer = 0.4;
+          void this.resources.play3D('footstep', rp.mesh.position.x, rp.mesh.position.y, rp.mesh.position.z, 0.35, 0.35);
+        }
+      }
+      if (rp.parts) {
+        let legSwing = 0;
+        if (horizSpeed > 0.2) {
+          rp.walkTime += dt * horizSpeed * 1.8;
+          legSwing = Math.sin(rp.walkTime) * 0.75;
+          rp.parts.leftLegPivot.rotation.x = legSwing;
+          rp.parts.rightLegPivot.rotation.x = -legSwing;
+          rp.parts.leftArmPivot.rotation.x = legSwing * 0.8;
+        } else {
+          rp.walkTime += dt * 1.2;
+          rp.parts.leftLegPivot.rotation.x = 0;
+          rp.parts.rightLegPivot.rotation.x = 0;
+          rp.parts.leftArmPivot.rotation.x = 0;
+          rp.parts.head.rotation.x = Math.sin(rp.walkTime * 0.5) * 0.03;
+        }
+
+        if (rp.eating) {
+          rp.actionTime += dt * 16;
+          rp.parts.rightArmPivot.rotation.x = -1.35 + Math.sin(rp.actionTime) * 0.22;
+          rp.parts.rightArmPivot.rotation.z = 0.42;
+        } else if (rp.swinging) {
+          rp.actionTime += dt * 18;
+          rp.parts.rightArmPivot.rotation.x = -1.1 + Math.sin(rp.actionTime) * 0.9;
+          rp.parts.rightArmPivot.rotation.z = -0.18;
+        } else {
+          rp.actionTime = 0;
+          rp.parts.rightArmPivot.rotation.x = -0.35 - legSwing * 0.7;
+          rp.parts.rightArmPivot.rotation.z = 0;
+        }
+      }
     }
   }
 }

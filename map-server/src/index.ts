@@ -23,8 +23,8 @@ dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serviceRoot = path.resolve(__dirname, '..');
 
-const port = Number(process.env.PORT || 4001);
-const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const port = Number(process.env.PORT || 12047);
+const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:12045';
 const dataDir = path.resolve(serviceRoot, process.env.DATA_DIR || '../backend/data');
 const jwtSecret = process.env.JWT_SECRET || 'dev-insecure-secret-change-me';
 const mongoUri = process.env.MONGODB_URI || 'mongodb://192.168.1.4:27017/?replicaSet=rs0';
@@ -51,7 +51,7 @@ async function getDb(): Promise<Db> {
 
 interface AuthPayload {
   playerId: string;
-  email: string;
+  username: string;
 }
 
 interface AuthenticatedRequest extends Request {
@@ -84,25 +84,100 @@ function resolveMapPath(mapId: string): string {
 }
 
 const app = express();
-app.use(cors({ origin: corsOrigin, credentials: true }));
+const allowedOrigins = corsOrigin.split(',').map((s) => s.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins.length > 1 ? allowedOrigins : allowedOrigins[0], credentials: true }));
 app.use(express.json({ limit: '25mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'voxel-sandbox-map-server', dataDir });
 });
 
+function fnv1a32(buf: Buffer): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < buf.length; i++) {
+    hash = Math.imul(hash ^ buf[i], 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.mp3': 'audio/mpeg',
+};
+
 /**
- * GET /maps/:mapId/chunks?cx=256&cz=256&radius=3
+ * GET /resources/manifest
+ * Lists all sound resources in backend/data/sounds with their FNV-1a 32-bit hash for Wasm verification.
+ */
+app.get('/resources/manifest', async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const soundsDir = path.join(dataDir, 'sounds');
+    await fs.mkdir(soundsDir, { recursive: true });
+    const entries = await fs.readdir(soundsDir);
+
+    const files = [];
+    for (const filename of entries.sort()) {
+      const ext = path.extname(filename).toLowerCase();
+      const mimeType = MIME_BY_EXT[ext];
+      if (!mimeType) continue;
+
+      const fullPath = path.join(soundsDir, filename);
+      const buf = await fs.readFile(fullPath);
+      const hash = fnv1a32(buf).toString(16).padStart(8, '0');
+      const id = path.basename(filename, ext);
+      files.push({
+        id,
+        filename,
+        hash,
+        sizeBytes: buf.length,
+        mimeType,
+        url: `/resources/files/${encodeURIComponent(filename)}`,
+      });
+    }
+
+    res.json({ files });
+  } catch (err) {
+    console.error('GET /resources/manifest error:', err);
+    res.status(500).json({ error: 'Failed to read resource manifest' });
+  }
+});
+
+/**
+ * GET /resources/files/:filename
+ * Streams a sound resource file to the client.
+ */
+app.get('/resources/files/:filename', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const rawName = String(req.params.filename || '');
+    const safeName = path.basename(rawName);
+    const ext = path.extname(safeName).toLowerCase();
+    const mimeType = MIME_BY_EXT[ext];
+    if (!mimeType) {
+      res.status(400).json({ error: 'Unsupported resource type' });
+      return;
+    }
+
+    const fullPath = path.join(dataDir, 'sounds', safeName);
+    const buf = await fs.readFile(fullPath);
+    res.type(mimeType).send(buf);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      res.status(404).json({ error: 'Resource not found' });
+      return;
+    }
+    console.error('GET /resources/files error:', err);
+    res.status(500).json({ error: 'Failed to stream resource' });
+  }
+});
+
+/**
+ * GET /maps/:mapId/chunks?cx=256&cz=256&radius=9
  * Generates/loads 8KM x 8KM chunks around (cx, cz), applies saved block edits, and returns base64 chunk buffers.
  */
 app.get('/maps/:mapId/chunks', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const mapId = String(req.params.mapId || '');
-    const isMember = await verifyMapMembership(mapId, req.user!.playerId);
-    if (!isMember) {
-      res.status(403).json({ error: 'You are not a member of this map' });
-      return;
-    }
+    const mapId = String(req.params.mapId || 'main-world');
 
     const filePath = resolveMapPath(mapId);
     let seed = 1337;
@@ -118,7 +193,7 @@ app.get('/maps/:mapId/chunks', requireAuth, async (req: AuthenticatedRequest, re
 
     const centerCx = Math.max(0, Math.min(CHUNKS_PER_AXIS - 1, Math.floor(Number(req.query.cx ?? SPAWN_X / CHUNK_SIZE))));
     const centerCz = Math.max(0, Math.min(CHUNKS_PER_AXIS - 1, Math.floor(Number(req.query.cz ?? SPAWN_Z / CHUNK_SIZE))));
-    const radius = Math.max(0, Math.min(10, Math.floor(Number(req.query.radius ?? 6))));
+    const radius = Math.max(0, Math.min(12, Math.floor(Number(req.query.radius ?? 9))));
 
     // Index sparse modified blocks by "cx,cz" for O(1) lookup per chunk
     const modsByChunk = new Map<string, Array<[number, number, number, number]>>();
@@ -178,12 +253,7 @@ app.get('/maps/:mapId/chunks', requireAuth, async (req: AuthenticatedRequest, re
  */
 app.get('/maps/:mapId/file', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const mapId = String(req.params.mapId || '');
-    const isMember = await verifyMapMembership(mapId, req.user!.playerId);
-    if (!isMember) {
-      res.status(403).json({ error: 'You are not a member of this map' });
-      return;
-    }
+    const mapId = String(req.params.mapId || 'main-world');
 
     const filePath = resolveMapPath(mapId);
     const raw = await fs.readFile(filePath, 'utf-8');
@@ -206,12 +276,7 @@ app.get('/maps/:mapId/file', requireAuth, async (req: AuthenticatedRequest, res:
  */
 app.post('/maps/:mapId/upload', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const mapId = String(req.params.mapId || '');
-    const isMember = await verifyMapMembership(mapId, req.user!.playerId);
-    if (!isMember) {
-      res.status(403).json({ error: 'You are not a member of this map' });
-      return;
-    }
+    const mapId = String(req.params.mapId || 'main-world');
 
     const validation = validateMapJson(req.body);
     if (!validation.valid) {

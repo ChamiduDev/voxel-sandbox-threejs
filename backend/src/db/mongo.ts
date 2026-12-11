@@ -2,31 +2,33 @@ import { Collection, Db, MongoClient } from 'mongodb';
 import { config } from '../config.js';
 import { CharacterConfig } from '../types.js';
 
+export type PlayerRole = 'owner' | 'admin' | 'general';
+
+export interface PlayerSavedState {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  hp: number;
+  maxHp: number;
+  thirdPerson?: boolean;
+  inventory?: unknown;
+  savedAt?: number;
+}
+
 export interface PlayerDoc {
   id: string;
+  username: string;
   googleSub: string | null;
-  email: string;
+  email: string | null;
+  role: PlayerRole;
   displayName: string | null;
   characterConfig: CharacterConfig | null;
+  savedState?: PlayerSavedState | null;
   profileCompleted: boolean;
   createdAt: Date;
   updatedAt: Date;
-}
-
-export interface MapDoc {
-  id: string;
-  name: string;
-  passcode: string;
-  ownerId: string;
-  filePath: string;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface MapMemberDoc {
-  mapId: string;
-  playerId: string;
-  joinedAt: Date;
 }
 
 let client: MongoClient | null = null;
@@ -46,17 +48,14 @@ export async function initDatabase(): Promise<void> {
     console.log(`[backend] Connected to MongoDB database "${config.mongo.dbName}"`);
 
     await playersCol().createIndex({ id: 1 }, { unique: true });
-    await playersCol().createIndex({ email: 1 }, { unique: true });
+    await playersCol().createIndex(
+      { username: 1 },
+      { unique: true, partialFilterExpression: { username: { $type: 'string' } } }
+    );
     await playersCol().createIndex(
       { googleSub: 1 },
       { unique: true, partialFilterExpression: { googleSub: { $type: 'string' } } }
     );
-
-    await mapsCol().createIndex({ id: 1 }, { unique: true });
-    await mapsCol().createIndex({ passcode: 1 }, { unique: true });
-
-    await mapMembersCol().createIndex({ mapId: 1, playerId: 1 }, { unique: true });
-    await mapMembersCol().createIndex({ playerId: 1 });
   }
 }
 
@@ -69,14 +68,6 @@ export function getDb(): Db {
 
 export function playersCol(): Collection<PlayerDoc> {
   return getDb().collection<PlayerDoc>('players');
-}
-
-export function mapsCol(): Collection<MapDoc> {
-  return getDb().collection<MapDoc>('maps');
-}
-
-export function mapMembersCol(): Collection<MapMemberDoc> {
-  return getDb().collection<MapMemberDoc>('map_members');
 }
 
 export async function closeDatabase(): Promise<void> {
