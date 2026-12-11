@@ -1,0 +1,10 @@
+{
+  "name": "voxel-sandbox-threejs",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix backend run build && npm --prefix map-server run build && npm --prefix frontend run build",
+    "test": "npm --prefix backend test && npm --prefix map-server test",
+    "install:all": "npm --prefix backend install && npm --prefix map-server install && npm --prefix frontend install"
+  }
+}
