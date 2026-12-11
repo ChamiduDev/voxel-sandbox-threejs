@@ -787,7 +787,7 @@ export class World {
       for (let z = 0; z < CHUNK_SIZE; z++) {
         for (let x = 0; x < CHUNK_SIZE; x++) {
           const type = chunk.data[x + z * 16 + y * 256];
-          if (type === AIR) continue;
+          if (type === AIR || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN) continue;
           const wx = baseX + x;
           const wz = baseZ + z;
           if (!this.isVisible(wx, y, wz, type)) continue;
