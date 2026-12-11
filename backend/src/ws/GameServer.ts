@@ -1,25 +1,21 @@
 import { Server as HttpServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { URL } from 'url';
-import { config } from '../config.js';
+import { ChildProcess, fork } from 'child_process';
+import path from 'path';
+import { fileURLToPath, URL } from 'url';
 import { verifyToken } from '../middleware/auth.js';
-import { getPool, parseJsonField, RowDataPacket } from '../db/mariadb.js';
-import { CharacterConfig } from '../types.js';
-import { MapRoom } from './MapRoom.js';
+import { mapMembersCol, playersCol } from '../db/mongo.js';
 
-interface PlayerProfileRow extends RowDataPacket {
-  id: string;
-  display_name: string | null;
-  character_config: unknown;
-}
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-interface MemberRow extends RowDataPacket {
-  map_id: string;
+interface WorkerEntry {
+  child: ChildProcess;
+  readyPromise: Promise<number>;
 }
 
 export class GameServer {
   private wss: WebSocketServer;
-  private rooms = new Map<string, MapRoom>();
+  private workers = new Map<string, WorkerEntry>();
 
   constructor(httpServer: HttpServer) {
     this.wss = new WebSocketServer({ server: httpServer, path: '/ws' });
@@ -28,7 +24,47 @@ export class GameServer {
     });
   }
 
-  private async handleConnection(ws: WebSocket, rawUrl: string): Promise<void> {
+  private getOrSpawnWorker(mapId: string): Promise<number> {
+    const existing = this.workers.get(mapId);
+    if (existing) return existing.readyPromise;
+
+    const isTs = import.meta.url.endsWith('.ts');
+    const workerFile = path.join(__dirname, isTs ? 'mapWorker.ts' : 'mapWorker.js');
+    const child = fork(workerFile, [mapId], {
+      execArgv: isTs ? ['--import', 'tsx'] : [],
+      stdio: 'inherit',
+    });
+
+    const readyPromise = new Promise<number>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error(`Timed out waiting for mapWorker ${mapId}`));
+      }, 10_000);
+
+      child.on('message', (msg: unknown) => {
+        const data = msg as { type?: string; port?: number };
+        if (data?.type === 'ready' && typeof data.port === 'number') {
+          clearTimeout(timeout);
+          resolve(data.port);
+        }
+      });
+
+      child.once('error', (err) => {
+        clearTimeout(timeout);
+        this.workers.delete(mapId);
+        reject(err);
+      });
+
+      child.once('exit', () => {
+        clearTimeout(timeout);
+        this.workers.delete(mapId);
+      });
+    });
+
+    this.workers.set(mapId, { child, readyPromise });
+    return readyPromise;
+  }
+
+  private async handleConnection(clientWs: WebSocket, rawUrl: string): Promise<void> {
     try {
       const parsed = new URL(rawUrl, 'http://localhost');
       const token = parsed.searchParams.get('token') || '';
@@ -36,61 +72,89 @@ export class GameServer {
 
       const auth = verifyToken(token);
       if (!auth || !mapId) {
-        ws.close(4001, 'Unauthorized or missing mapId');
+        clientWs.close(4001, 'Unauthorized or missing mapId');
         return;
       }
 
-      const pool = getPool();
-      const [memberRows] = await pool.query<MemberRow[]>(
-        'SELECT map_id FROM map_members WHERE map_id = ? AND player_id = ? LIMIT 1',
-        [mapId, auth.playerId]
-      );
-      if (memberRows.length === 0) {
-        ws.close(4003, 'Not a member of this map');
+      const membership = await mapMembersCol().findOne({
+        mapId,
+        playerId: auth.playerId,
+      });
+      if (!membership) {
+        clientWs.close(4003, 'Not a member of this map');
         return;
       }
 
-      const [playerRows] = await pool.query<PlayerProfileRow[]>(
-        'SELECT id, display_name, character_config FROM players WHERE id = ? LIMIT 1',
-        [auth.playerId]
-      );
-      const profile = playerRows[0];
-      const displayName = profile?.display_name || auth.email.split('@')[0];
-      const characterConfig = parseJsonField<CharacterConfig>(profile?.character_config);
+      const profile = await playersCol().findOne({ id: auth.playerId });
+      const displayName = profile?.displayName || auth.email.split('@')[0];
+      const characterConfig = profile?.characterConfig || null;
 
-      let room = this.rooms.get(mapId);
-      if (!room) {
-        room = new MapRoom(mapId, config.tickRateHz, config.interestRadius);
-        await room.init();
-        this.rooms.set(mapId, room);
+      // Spawn or reuse the child_process for this map, then proxy WebSocket signals to it
+      const workerPort = await this.getOrSpawnWorker(mapId);
+
+      const upstreamUrl = new URL(`ws://127.0.0.1:${workerPort}/`);
+      upstreamUrl.searchParams.set('playerId', auth.playerId);
+      upstreamUrl.searchParams.set('displayName', displayName);
+      if (characterConfig) {
+        upstreamUrl.searchParams.set('characterConfig', JSON.stringify(characterConfig));
       }
 
-      room.addClient(ws, auth.playerId, displayName, characterConfig);
+      const upstreamWs = new WebSocket(upstreamUrl.toString());
+      const bufferedMessages: string[] = [];
 
-      ws.on('message', (data) => {
-        room?.handleMessage(auth.playerId, data.toString());
+      clientWs.on('message', (data) => {
+        const text = data.toString();
+        if (upstreamWs.readyState === WebSocket.OPEN) {
+          upstreamWs.send(text);
+        } else if (upstreamWs.readyState === WebSocket.CONNECTING) {
+          bufferedMessages.push(text);
+        }
       });
 
-      ws.on('close', () => {
-        if (!room) return;
-        const remaining = room.removeClient(auth.playerId);
-        if (remaining === 0) {
-          void room.destroy().then(() => {
-            this.rooms.delete(mapId);
-          });
+      upstreamWs.on('open', () => {
+        for (const msg of bufferedMessages) {
+          upstreamWs.send(msg);
+        }
+        bufferedMessages.length = 0;
+      });
+
+      upstreamWs.on('message', (data) => {
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(data.toString());
+        }
+      });
+
+      clientWs.on('close', () => {
+        if (upstreamWs.readyState === WebSocket.OPEN || upstreamWs.readyState === WebSocket.CONNECTING) {
+          upstreamWs.close();
+        }
+      });
+
+      upstreamWs.on('close', (code, reason) => {
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.close(code === 1005 ? 1000 : code, reason.toString());
+        }
+      });
+
+      upstreamWs.on('error', (err) => {
+        console.error(`[GameServer] Proxy upstream error for map ${mapId}:`, err);
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.close(1011, 'Worker proxy error');
         }
       });
     } catch (err) {
-      console.error('WebSocket connection error:', err);
-      ws.close(1011, 'Internal server error');
+      console.error('WebSocket proxy connection error:', err);
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.close(1011, 'Internal server error');
+      }
     }
   }
 
   async shutdown(): Promise<void> {
-    for (const room of this.rooms.values()) {
-      await room.destroy();
+    for (const entry of this.workers.values()) {
+      entry.child.kill('SIGTERM');
     }
-    this.rooms.clear();
+    this.workers.clear();
     this.wss.close();
   }
 }

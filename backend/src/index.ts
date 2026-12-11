@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import http from 'http';
 import { config } from './config.js';
-import { initDatabase } from './db/mariadb.js';
+import { closeDatabase, initDatabase } from './db/mongo.js';
 import { ensureMapsDir } from './utils/mapStorage.js';
 import authRoutes from './routes/auth.js';
 import playerRoutes from './routes/player.js';
@@ -40,6 +40,7 @@ async function bootstrap(): Promise<void> {
 
   const shutdown = async () => {
     await gameServer.shutdown();
+    await closeDatabase();
     server.close(() => process.exit(0));
   };
 

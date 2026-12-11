@@ -354,8 +354,9 @@ export class Player {
     }
 
     // Keep inside world bounds
-    this.position.x = Math.max(0.35, Math.min(47.65, this.position.x));
-    this.position.z = Math.max(0.35, Math.min(47.65, this.position.z));
+    const maxBound = (this.world.worldSize || 48) - 0.35;
+    this.position.x = Math.max(0.35, Math.min(maxBound, this.position.x));
+    this.position.z = Math.max(0.35, Math.min(maxBound, this.position.z));
     if (!this.godMode && this.position.y < -20) {
       this.takeDamage(this.maxHp);
     }

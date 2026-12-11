@@ -13,12 +13,9 @@ export const config = {
   mapServerUrl: process.env.MAP_SERVER_URL || 'http://localhost:4001',
   dataDir: path.resolve(backendRoot, process.env.DATA_DIR || './data'),
 
-  db: {
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: Number(process.env.DB_PORT || 3306),
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'voxel_sandbox',
+  mongo: {
+    uri: process.env.MONGODB_URI || 'mongodb://192.168.1.4:27017/?replicaSet=rs0',
+    dbName: process.env.DB_NAME || 'voxel_sandbox',
   },
 
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',

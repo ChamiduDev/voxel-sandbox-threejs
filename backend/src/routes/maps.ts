@@ -2,21 +2,11 @@ import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { config } from '../config.js';
-import { getPool, RowDataPacket } from '../db/mariadb.js';
+import { mapMembersCol, mapsCol } from '../db/mongo.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
 import { createDefaultMapState, writeMapFile } from '../utils/mapStorage.js';
 
 const router = Router();
-
-interface MapRow extends RowDataPacket {
-  id: string;
-  name: string;
-  passcode: string;
-  owner_id: string;
-  file_path: string;
-  created_at: string;
-  updated_at: string;
-}
 
 function generatePasscode(length = 6): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -30,28 +20,32 @@ function generatePasscode(length = 6): string {
 
 /**
  * GET /api/maps
- * Lists maps the authenticated player owns or has joined.
+ * Lists all maps so every player can see them; passcode is only shown to the owner,
+ * and other players must enter the passcode to join.
  */
 router.get('/', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const pool = getPool();
-    const [rows] = await pool.query<MapRow[]>(
-      `SELECT m.* FROM maps m
-       INNER JOIN map_members mm ON mm.map_id = m.id
-       WHERE mm.player_id = ?
-       ORDER BY m.updated_at DESC`,
-      [req.user!.playerId]
-    );
+    const playerId = req.user!.playerId;
+    const memberships = await mapMembersCol().find({ playerId }).toArray();
+    const joinedSet = new Set(memberships.map((m) => m.mapId));
+
+    const maps = await mapsCol().find({}).sort({ updatedAt: -1 }).toArray();
 
     res.json({
-      maps: rows.map((r) => ({
-        id: r.id,
-        name: r.name,
-        passcode: r.passcode,
-        ownerId: r.owner_id,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      })),
+      maps: maps.map((r) => {
+        const isOwner = r.ownerId === playerId;
+        const joined = isOwner || joinedSet.has(r.id);
+        return {
+          id: r.id,
+          name: r.name,
+          passcode: isOwner ? r.passcode : null,
+          ownerId: r.ownerId,
+          isOwner,
+          joined,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        };
+      }),
       mapServerUrl: config.mapServerUrl,
     });
   } catch (err) {
@@ -62,16 +56,31 @@ router.get('/', requireAuth, async (req: AuthenticatedRequest, res: Response): P
 
 /**
  * POST /api/maps
- * Body: { name: string, seed?: number }
- * Creates a new map metadata record in MariaDB and an initial JSON file in backend/data/maps/.
+ * Body: { name: string, passcode?: string, seed?: number }
+ * Creates a new map metadata record in MongoDB and an initial JSON file in backend/data/maps/.
  */
 router.post('/', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const { name, seed } = req.body as { name?: string; seed?: number };
+    const { name, passcode: customPasscode, seed } = req.body as {
+      name?: string;
+      passcode?: string;
+      seed?: number;
+    };
     const cleanName = typeof name === 'string' && name.trim().length > 0 ? name.trim().slice(0, 100) : 'New World';
+    const rawCode = typeof customPasscode === 'string' ? customPasscode.trim().toUpperCase() : '';
+    if (rawCode.length > 16) {
+      res.status(400).json({ error: 'Passcode must be at most 16 characters' });
+      return;
+    }
+    const passcode = rawCode.length > 0 ? rawCode : generatePasscode(6);
+
+    const existingCode = await mapsCol().findOne({ passcode });
+    if (existingCode) {
+      res.status(409).json({ error: 'That passcode is already in use by another map' });
+      return;
+    }
 
     const mapId = uuidv4();
-    const passcode = generatePasscode(6);
     const relPath = `maps/${mapId}.json`;
 
     const initialState = createDefaultMapState(
@@ -79,15 +88,22 @@ router.post('/', requireAuth, async (req: AuthenticatedRequest, res: Response): 
     );
     await writeMapFile(mapId, initialState);
 
-    const pool = getPool();
-    await pool.query(
-      'INSERT INTO maps (id, name, passcode, owner_id, file_path) VALUES (?, ?, ?, ?, ?)',
-      [mapId, cleanName, passcode, req.user!.playerId, relPath]
-    );
-    await pool.query(
-      'INSERT INTO map_members (map_id, player_id) VALUES (?, ?)',
-      [mapId, req.user!.playerId]
-    );
+    const now = new Date();
+    await mapsCol().insertOne({
+      id: mapId,
+      name: cleanName,
+      passcode,
+      ownerId: req.user!.playerId,
+      filePath: relPath,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await mapMembersCol().insertOne({
+      mapId,
+      playerId: req.user!.playerId,
+      joinedAt: now,
+    });
 
     res.status(201).json({
       map: {
@@ -118,28 +134,24 @@ router.post('/join', requireAuth, async (req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    const pool = getPool();
-    const [rows] = await pool.query<MapRow[]>(
-      'SELECT * FROM maps WHERE passcode = ? LIMIT 1',
-      [cleanCode]
-    );
-    if (rows.length === 0) {
+    const mapDoc = await mapsCol().findOne({ passcode: cleanCode });
+    if (!mapDoc) {
       res.status(404).json({ error: 'No map found with that passcode' });
       return;
     }
 
-    const mapRow = rows[0];
-    await pool.query(
-      'INSERT IGNORE INTO map_members (map_id, player_id) VALUES (?, ?)',
-      [mapRow.id, req.user!.playerId]
+    await mapMembersCol().updateOne(
+      { mapId: mapDoc.id, playerId: req.user!.playerId },
+      { $setOnInsert: { mapId: mapDoc.id, playerId: req.user!.playerId, joinedAt: new Date() } },
+      { upsert: true }
     );
 
     res.json({
       map: {
-        id: mapRow.id,
-        name: mapRow.name,
-        passcode: mapRow.passcode,
-        ownerId: mapRow.owner_id,
+        id: mapDoc.id,
+        name: mapDoc.name,
+        passcode: mapDoc.passcode,
+        ownerId: mapDoc.ownerId,
       },
       mapServerUrl: config.mapServerUrl,
     });

@@ -21,6 +21,9 @@ export class GameClient {
     this.sendTimer = 0;
     this.sendInterval = 1 / 20;
     this.seq = 0;
+    this.lastStreamCx = null;
+    this.lastStreamCz = null;
+    this.fetchingChunks = false;
 
     // Remote players rendered as simple colored voxel avatars, interpolated between backend ticks
     this.remoteGroup = new THREE.Group();
@@ -69,17 +72,6 @@ export class GameClient {
     return data;
   }
 
-  async loginDev(email = 'dev@local.test', displayName = 'Developer') {
-    const data = await this.apiFetch('/api/auth/dev', {
-      method: 'POST',
-      body: JSON.stringify({ email, displayName }),
-    });
-    this.token = data.token;
-    this.user = data.player;
-    localStorage.setItem('voxel_auth_token', data.token);
-    return data;
-  }
-
   async fetchMe() {
     if (!this.token) return null;
     try {
@@ -115,10 +107,10 @@ export class GameClient {
     return data.maps;
   }
 
-  async createMap(name) {
+  async createMap(name, passcode = '') {
     const data = await this.apiFetch('/api/maps', {
       method: 'POST',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, passcode }),
     });
     if (data.mapServerUrl) this.mapServerUrl = data.mapServerUrl;
     return data.map;
@@ -189,9 +181,45 @@ export class GameClient {
     return data;
   }
 
+  async fetchChunksAround(mapId, cx, cz, radius = 6) {
+    if (this.fetchingChunks) return null;
+    this.fetchingChunks = true;
+    try {
+      const res = await fetch(
+        `${this.mapServerUrl}/maps/${encodeURIComponent(mapId)}/chunks?cx=${cx}&cz=${cz}&radius=${radius}`,
+        { headers: { Authorization: `Bearer ${this.token}` } }
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Failed to stream chunks from map-server');
+      }
+      const data = await res.json();
+      if (!this.world.streamingMode) {
+        this.world.enableStreamingMode(data.worldSize || 8192, data.seed || 0);
+      }
+      for (const ch of data.chunks || []) {
+        if (this.world.hasStreamingChunk(ch.cx, ch.cz)) continue;
+        const binStr = atob(ch.dataBase64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        this.world.setChunkData(ch.cx, ch.cz, bytes);
+      }
+      return data;
+    } finally {
+      this.fetchingChunks = false;
+    }
+  }
+
   async enterMap(map) {
     this.currentMap = map;
-    await this.downloadMapFromMapServer(map.id);
+    this.lastStreamCx = 256;
+    this.lastStreamCz = 256;
+    const initial = await this.fetchChunksAround(map.id, 256, 256, 6);
+    if (initial?.spawn) {
+      this.player.setSpawn(initial.spawn.x, initial.spawn.y, initial.spawn.z);
+    }
     this.connectWs(map.id);
   }
 
@@ -265,7 +293,7 @@ export class GameClient {
         }
         if (msg.blockChanges.length > 0 && this.world.dirtyChunks) {
           for (const key of this.world.dirtyChunks) {
-            const chunk = this.world.chunks[key];
+            const chunk = this.world.streamingMode ? this.world.streamingChunks.get(key) : this.world.chunks[key];
             if (chunk) this.world.buildChunkMesh(chunk);
           }
           this.world.dirtyChunks.clear();
@@ -344,6 +372,19 @@ export class GameClient {
    */
   update(dt) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+
+    // Stream 8KM x 8KM chunks around player as they move
+    if (this.world.streamingMode && this.currentMap) {
+      const cx = Math.floor(this.player.position.x / 16);
+      const cz = Math.floor(this.player.position.z / 16);
+      if (cx !== this.lastStreamCx || cz !== this.lastStreamCz) {
+        this.lastStreamCx = cx;
+        this.lastStreamCz = cz;
+        void this.fetchChunksAround(this.currentMap.id, cx, cz, 6).then(() => {
+          this.world.unloadFarChunks(cx, cz, 8);
+        });
+      }
+    }
 
     this.sendTimer += dt;
     if (this.sendTimer >= this.sendInterval) {

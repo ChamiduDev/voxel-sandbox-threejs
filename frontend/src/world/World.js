@@ -160,8 +160,11 @@ export class World {
     this.group.name = 'voxel-world';
     scene.add(this.group);
 
-    this.chunksX = WORLD_SIZE / CHUNK_SIZE;
-    this.chunksZ = WORLD_SIZE / CHUNK_SIZE;
+    this.worldSize = WORLD_SIZE;
+    this.chunksX = this.worldSize / CHUNK_SIZE;
+    this.chunksZ = this.worldSize / CHUNK_SIZE;
+    this.streamingMode = false;
+    this.streamingChunks = new Map();
     this.chunks = [];
     this.dirtyChunks = new Set();
     this.modifiedBlocks = new Map();
@@ -186,20 +189,84 @@ export class World {
     }
   }
 
+  getChunk(cx, cz) {
+    if (cx < 0 || cz < 0 || cx >= this.chunksX || cz >= this.chunksZ) return null;
+    if (this.streamingMode) {
+      return this.streamingChunks.get(`${cx},${cz}`) || null;
+    }
+    return this.chunks[cz * this.chunksX + cx] || null;
+  }
+
+  enableStreamingMode(worldSize = 8192, seed = 0) {
+    for (const chunk of this.chunks) {
+      for (const mesh of chunk.meshes.values()) {
+        this.group.remove(mesh);
+        if (mesh.dispose) mesh.dispose();
+      }
+      chunk.meshes.clear();
+    }
+    for (const chunk of this.streamingChunks.values()) {
+      for (const mesh of chunk.meshes.values()) {
+        this.group.remove(mesh);
+        if (mesh.dispose) mesh.dispose();
+      }
+      chunk.meshes.clear();
+    }
+    this.chunks = [];
+    this.streamingChunks.clear();
+    this.dirtyChunks.clear();
+    this.modifiedBlocks.clear();
+    this.berryTimers.clear();
+
+    this.streamingMode = true;
+    this.worldSize = worldSize;
+    this.chunksX = Math.floor(worldSize / CHUNK_SIZE);
+    this.chunksZ = Math.floor(worldSize / CHUNK_SIZE);
+    this.seed = seed | 0;
+  }
+
+  hasStreamingChunk(cx, cz) {
+    return this.streamingChunks.has(`${cx},${cz}`);
+  }
+
+  setChunkData(cx, cz, uint8Data) {
+    if (!this.streamingMode) return;
+    const key = `${cx},${cz}`;
+    let chunk = this.streamingChunks.get(key);
+    if (!chunk) {
+      chunk = new Chunk(cx, cz);
+      this.streamingChunks.set(key, chunk);
+    }
+    chunk.data.set(uint8Data);
+    this.buildChunkMesh(chunk);
+  }
+
+  unloadFarChunks(centerCx, centerCz, keepRadius = 5) {
+    if (!this.streamingMode) return;
+    for (const [key, chunk] of this.streamingChunks.entries()) {
+      if (Math.abs(chunk.cx - centerCx) > keepRadius || Math.abs(chunk.cz - centerCz) > keepRadius) {
+        for (const mesh of chunk.meshes.values()) {
+          this.group.remove(mesh);
+          if (mesh.dispose) mesh.dispose();
+        }
+        chunk.meshes.clear();
+        this.streamingChunks.delete(key);
+      }
+    }
+  }
+
   /* -------------------- raw storage (no dirty flag) -------------------- */
   getRaw(x, y, z) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= WORLD_HEIGHT) return AIR;
-    const cx = x >> 4;
-    const cz = z >> 4;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return AIR;
+    const chunk = this.getChunk(x >> 4, z >> 4);
+    if (!chunk) return AIR;
     return chunk.data[(x & 15) + (z & 15) * 16 + y * 256];
   }
 
   setRaw(x, y, z, type) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= WORLD_HEIGHT) return;
-    const cx = x >> 4;
-    const cz = z >> 4;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return;
+    const chunk = this.getChunk(x >> 4, z >> 4);
+    if (!chunk) return;
     chunk.data[(x & 15) + (z & 15) * 16 + y * 256] = type;
   }
 
@@ -207,10 +274,9 @@ export class World {
   getBlock(x, y, z) {
     if (y < 0) return STONE;
     if (y >= WORLD_HEIGHT) return AIR;
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return AIR;
-    const cx = x >> 4;
-    const cz = z >> 4;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize) return AIR;
+    const chunk = this.getChunk(x >> 4, z >> 4);
+    if (!chunk) return AIR;
     return chunk.data[(x & 15) + (z & 15) * 16 + y * 256];
   }
 
@@ -225,12 +291,13 @@ export class World {
   }
 
   setBlock(x, y, z, type, recordMod = true) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= WORLD_HEIGHT) return false;
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return false;
     const cx = x >> 4;
     const cz = z >> 4;
     const lx = x & 15;
     const lz = z & 15;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    const chunk = this.getChunk(cx, cz);
+    if (!chunk) return false;
     const idx = lx + lz * 16 + y * 256;
     if (chunk.data[idx] === type) return false;
     chunk.data[idx] = type;
@@ -260,7 +327,11 @@ export class World {
 
   markDirty(cx, cz) {
     if (cx < 0 || cz < 0 || cx >= this.chunksX || cz >= this.chunksZ) return;
-    this.dirtyChunks.add(cz * this.chunksX + cx);
+    if (this.streamingMode) {
+      this.dirtyChunks.add(`${cx},${cz}`);
+    } else {
+      this.dirtyChunks.add(cz * this.chunksX + cx);
+    }
   }
 
   getSurfaceHeight(x, z) {
@@ -699,7 +770,7 @@ export class World {
     let budget = 3;
     for (const key of this.dirtyChunks) {
       this.dirtyChunks.delete(key);
-      const chunk = this.chunks[key];
+      const chunk = this.streamingMode ? this.streamingChunks.get(key) : this.chunks[key];
       if (chunk) this.buildChunkMesh(chunk);
       if (--budget <= 0) break;
     }

@@ -64,9 +64,14 @@ const hudCraftBtn = document.getElementById('hud-craft-btn');
 const hudSaveBtn = document.getElementById('hud-save-btn');
 const freezeTimeBtn = document.getElementById('freeze-time-btn');
 const freezeWeatherBtn = document.getElementById('freeze-weather-btn');
-const godModeBtn = document.getElementById('god-mode-btn');
-const uploadMapBtn = document.getElementById('upload-map-btn');
+const mainMenu = document.getElementById('main-menu');
+const mainMenuBtn = document.getElementById('main-menu-btn');
+const offlinePlayBtn = document.getElementById('offline-play-btn');
 const mpAuthRoot = document.getElementById('mp-auth-root');
+
+// Hide 3D world canvas until player enters a game from the Main Menu
+container.style.display = 'none';
+let worldLoopStarted = false;
 
 let isResetting = false;
 let autoSaveTimer = 15;
@@ -281,37 +286,42 @@ freezeWeatherBtn.addEventListener('click', (e) => {
 
 function toggleGodMode() {
   const enabled = player.toggleGodMode();
-  godModeBtn.textContent = `[F9] God: ${enabled ? 'ON' : 'OFF'}`;
-  godModeBtn.classList.toggle('frozen', enabled);
-  hud.showToast(enabled ? 'God Mode ON (Fly + Invulnerable)' : 'God Mode OFF', 1.6);
+  hud.showToast(enabled ? 'God Mode ON (Fly + Invulnerable)' : 'God Mode OFF', 1.8);
 }
 
-godModeBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  toggleGodMode();
-});
+function enterWorld() {
+  mainMenu.classList.add('hidden');
+  container.style.display = 'block';
+  if (!worldLoopStarted) {
+    worldLoopStarted = true;
+    clock.getDelta();
+    renderer.setAnimationLoop(animate);
+  }
+  requestLock();
+}
 
 const gameClient = new GameClient({ scene, world, player, environment, hud });
 new AuthAndMapUI({
   container: mpAuthRoot,
   gameClient,
   onEnterMap: () => {
-    requestLock();
+    enterWorld();
   }
 });
 
-uploadMapBtn.addEventListener('click', async (e) => {
+offlinePlayBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (!gameClient.currentMap) {
-    hud.showToast('Join or create an online map first', 1.8);
-    return;
-  }
-  try {
-    await gameClient.uploadMapToMapServer(gameClient.currentMap.id);
-    hud.showToast('Map uploaded to Map Server!', 1.8);
-  } catch (err) {
-    hud.showToast(`Upload failed: ${err.message}`, 2.2);
-  }
+  enterWorld();
+});
+
+mainMenuBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  saveGame(false);
+  gameClient.disconnectWs();
+  if (document.pointerLockElement) document.exitPointerLock();
+  overlay.classList.add('hidden');
+  container.style.display = 'none';
+  mainMenu.classList.remove('hidden');
 });
 
 renderer.domElement.addEventListener('click', () => {
@@ -362,16 +372,21 @@ window.addEventListener('wheel', (e) => {
   else if (e.deltaY < 0) hud.cycleSlot(-1);
 }, { passive: true });
 
+let cheatBuffer = '';
+const GOD_CHEAT_CODE = 'godmode';
+
 window.addEventListener('keydown', (e) => {
+  if (worldLoopStarted && e.key && e.key.length === 1 && /[a-z]/i.test(e.key)) {
+    cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-GOD_CHEAT_CODE.length);
+    if (cheatBuffer === GOD_CHEAT_CODE) {
+      cheatBuffer = '';
+      toggleGodMode();
+    }
+  }
+
   if (e.code === 'F5') {
     e.preventDefault();
     saveGame(true);
-    return;
-  }
-
-  if (e.code === 'F9') {
-    e.preventDefault();
-    toggleGodMode();
     return;
   }
 
@@ -490,7 +505,7 @@ function animate() {
   renderer.render(scene, camera);
 }
 
-renderer.setAnimationLoop(animate);
+// Render loop starts only after leaving Main Menu via enterWorld()
 
 /* Expose for quick debugging in the console */
 window.__game = {

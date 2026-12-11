@@ -57,7 +57,7 @@ export class DayNightWeather {
     /* ---------------- Sky / Fog ---------------- */
     this.skyColor = new THREE.Color(0x87c9ee);
     scene.background = this.skyColor;
-    scene.fog = new THREE.Fog(0x87c9ee, 34, 118);
+    scene.fog = new THREE.FogExp2(0x87c9ee, 0.0095);
 
     this._cNight = new THREE.Color(0x050a18);
     this._cDusk = new THREE.Color(0xf2843c);
@@ -296,11 +296,10 @@ export class DayNightWeather {
     this.flashLight.intensity = outdoorFlash * 6;
     this.flashLight.color.setHex(0xe8f0ff);
 
-    /* ---- Fog distance ---- */
-    const outdoorNear = 26 + storm * -10;
-    const outdoorFar = 118 - storm * 40;
-    this.scene.fog.near = THREE.MathUtils.lerp(outdoorNear, 8, sf);
-    this.scene.fog.far = THREE.MathUtils.lerp(outdoorFar, 34, sf);
+    /* ---- Exponential height fog (keeps horizon illusion for large chunks without thickening up close) ---- */
+    const heightAttenuation = Math.max(0.55, 1 - Math.max(0, playerPos.y - 24) * 0.008);
+    const outdoorDensity = (0.0095 + storm * 0.0075) * heightAttenuation;
+    this.scene.fog.density = THREE.MathUtils.lerp(outdoorDensity, 0.045, sf);
 
     /* ---- Rain (hidden when sheltered or underground) ---- */
     this.updateRain(dt, playerPos, outdoorFlash);

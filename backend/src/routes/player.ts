@@ -1,38 +1,25 @@
 import { Router, Response } from 'express';
-import { getPool, parseJsonField, RowDataPacket } from '../db/mariadb.js';
+import { playersCol } from '../db/mongo.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
 import { CharacterConfig } from '../types.js';
 
 const router = Router();
 
-interface PlayerRow extends RowDataPacket {
-  id: string;
-  email: string;
-  display_name: string | null;
-  character_config: unknown;
-  profile_completed: number | boolean;
-}
-
 router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const pool = getPool();
-    const [rows] = await pool.query<PlayerRow[]>(
-      'SELECT id, email, display_name, character_config, profile_completed FROM players WHERE id = ? LIMIT 1',
-      [req.user!.playerId]
-    );
-    if (rows.length === 0) {
+    const doc = await playersCol().findOne({ id: req.user!.playerId });
+    if (!doc) {
       res.status(404).json({ error: 'Player not found' });
       return;
     }
 
-    const row = rows[0];
     res.json({
       player: {
-        id: row.id,
-        email: row.email,
-        displayName: row.display_name,
-        characterConfig: parseJsonField<CharacterConfig>(row.character_config),
-        profileCompleted: Boolean(row.profile_completed),
+        id: doc.id,
+        email: doc.email,
+        displayName: doc.displayName,
+        characterConfig: doc.characterConfig,
+        profileCompleted: Boolean(doc.profileCompleted),
       },
     });
   } catch (err) {
@@ -67,10 +54,16 @@ router.put('/character', requireAuth, async (req: AuthenticatedRequest, res: Res
           : 1.0,
     };
 
-    const pool = getPool();
-    await pool.query(
-      'UPDATE players SET display_name = ?, character_config = ?, profile_completed = TRUE WHERE id = ?',
-      [cleanName, JSON.stringify(sanitizedConfig), req.user!.playerId]
+    await playersCol().updateOne(
+      { id: req.user!.playerId },
+      {
+        $set: {
+          displayName: cleanName,
+          characterConfig: sanitizedConfig,
+          profileCompleted: true,
+          updatedAt: new Date(),
+        },
+      }
     );
 
     res.json({

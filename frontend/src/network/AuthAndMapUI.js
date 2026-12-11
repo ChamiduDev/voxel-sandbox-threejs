@@ -51,38 +51,14 @@ export class AuthAndMapUI {
 
   showLogin() {
     this.setError('');
-    this.statusEl.textContent = 'ONLINE MULTIPLAYER — SIGN IN';
+    this.statusEl.textContent = 'SIGN IN WITH GOOGLE';
     this.bodyEl.innerHTML = `
-      <div style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; flex-direction:column; gap:10px; align-items:center;">
         <div id="google-btn-slot"></div>
-        <div style="border-top: 1px solid rgba(255,255,255,0.15); padding-top: 10px;">
-          <div style="margin-bottom:6px; color:#94a3b8; font-size:12px;">Dev Login (when DEV_AUTH_BYPASS=true):</div>
-          <div style="display:flex; gap:8px;">
-            <input id="dev-email-input" type="email" value="dev@local.test" placeholder="Email"
-              style="flex:1; padding:6px 8px; background:#0f172a; border:1px solid #475569; color:#fff; font-family:inherit;" />
-            <button id="dev-login-btn" class="hud-btn">DEV LOGIN</button>
-          </div>
-        </div>
       </div>
     `;
 
     this.initGoogleSignIn();
-
-    const devBtn = this.bodyEl.querySelector('#dev-login-btn');
-    const devEmail = this.bodyEl.querySelector('#dev-email-input');
-    devBtn.addEventListener('click', async () => {
-      this.setError('');
-      try {
-        const res = await this.gameClient.loginDev(devEmail.value);
-        if (res.needsCharacterSetup) {
-          this.showCharacterSetup();
-        } else {
-          await this.showMapLobby();
-        }
-      } catch (err) {
-        this.setError(err.message);
-      }
-    });
   }
 
   initGoogleSignIn() {
@@ -199,18 +175,26 @@ export class AuthAndMapUI {
 
     const mapListHtml = maps.length
       ? maps
-          .map(
-            (m) => `
+          .map((m) => {
+            const codeBadge = m.passcode
+              ? `<div style="font-size:11px; color:#94a3b8;">Passcode: <strong style="color:#fde047;">${m.passcode}</strong></div>`
+              : `<div style="font-size:11px; color:#94a3b8;">${m.joined ? 'Unlocked' : 'Passcode required'}</div>`;
+            const actionHtml = m.joined
+              ? `<button class="hud-btn join-existing-btn" data-id="${m.id}" data-name="${m.name}">PLAY</button>`
+              : `<div style="display:flex; gap:4px;">
+                   <input class="row-pass-input" data-id="${m.id}" type="text" placeholder="Code"
+                     style="width:74px; padding:4px 6px; background:#020617; border:1px solid #475569; color:#fff; font-family:inherit; font-size:11px; text-transform:uppercase;" />
+                   <button class="hud-btn join-locked-btn" data-id="${m.id}">JOIN</button>
+                 </div>`;
+            return `
           <div style="display:flex; justify-content:space-between; align-items:center; padding:6px; background:#0f172a; border:1px solid #334155; border-radius:4px;">
             <div>
               <div style="font-weight:bold;">${m.name}</div>
-              <div style="font-size:11px; color:#94a3b8;">Passcode: <strong style="color:#fde047;">${m.passcode}</strong></div>
+              ${codeBadge}
             </div>
-            <div style="display:flex; gap:6px;">
-              <button class="hud-btn join-existing-btn" data-id="${m.id}" data-name="${m.name}" data-pass="${m.passcode}">PLAY</button>
-            </div>
-          </div>`
-          )
+            <div>${actionHtml}</div>
+          </div>`;
+          })
           .join('')
       : `<div style="color:#94a3b8; font-size:12px;">No maps yet. Create one or join by passcode.</div>`;
 
@@ -219,6 +203,8 @@ export class AuthAndMapUI {
         <div style="display:flex; gap:6px;">
           <input id="new-map-name" type="text" placeholder="New Map Name"
             style="flex:1; padding:6px 8px; background:#0f172a; border:1px solid #475569; color:#fff; font-family:inherit;" />
+          <input id="new-map-passcode" type="text" placeholder="Passcode" maxlength="16"
+            style="width:96px; padding:6px 8px; background:#0f172a; border:1px solid #475569; color:#fff; font-family:inherit; text-transform:uppercase;" />
           <button id="create-map-btn" class="hud-btn">CREATE MAP</button>
         </div>
         <div style="display:flex; gap:6px;">
@@ -236,7 +222,8 @@ export class AuthAndMapUI {
       this.setError('');
       try {
         const name = this.bodyEl.querySelector('#new-map-name').value || 'My World';
-        const map = await this.gameClient.createMap(name);
+        const passcode = this.bodyEl.querySelector('#new-map-passcode').value || '';
+        const map = await this.gameClient.createMap(name, passcode);
         await this.enterAndHide(map);
       } catch (err) {
         this.setError(err.message);
@@ -261,8 +248,21 @@ export class AuthAndMapUI {
           await this.enterAndHide({
             id: btn.dataset.id,
             name: btn.dataset.name,
-            passcode: btn.dataset.pass,
           });
+        } catch (err) {
+          this.setError(err.message);
+        }
+      });
+    }
+
+    for (const btn of this.bodyEl.querySelectorAll('.join-locked-btn')) {
+      btn.addEventListener('click', async () => {
+        this.setError('');
+        try {
+          const input = this.bodyEl.querySelector(`.row-pass-input[data-id="${btn.dataset.id}"]`);
+          const code = input ? input.value : '';
+          const map = await this.gameClient.joinMapByPasscode(code);
+          await this.enterAndHide(map);
         } catch (err) {
           this.setError(err.message);
         }

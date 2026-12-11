@@ -5,8 +5,18 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import jwt from 'jsonwebtoken';
-import mysql, { RowDataPacket } from 'mysql2/promise';
+import { Db, MongoClient } from 'mongodb';
 import { validateMapJson } from './validation.js';
+import {
+  CHUNK_SIZE,
+  CHUNKS_PER_AXIS,
+  SPAWN_X,
+  SPAWN_Z,
+  WORLD_HEIGHT,
+  WORLD_SIZE,
+  generateChunk,
+  getSurfaceHeight,
+} from './terrain/TerrainGenerator.js';
 
 dotenv.config();
 
@@ -17,16 +27,27 @@ const port = Number(process.env.PORT || 4001);
 const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
 const dataDir = path.resolve(serviceRoot, process.env.DATA_DIR || '../backend/data');
 const jwtSecret = process.env.JWT_SECRET || 'dev-insecure-secret-change-me';
+const mongoUri = process.env.MONGODB_URI || 'mongodb://192.168.1.4:27017/?replicaSet=rs0';
+const dbName = process.env.DB_NAME || 'voxel_sandbox';
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'voxel_sandbox',
-  waitForConnections: true,
-  connectionLimit: 5,
-});
+let mongoClient: MongoClient | null = null;
+let db: Db | null = null;
+
+async function getDb(): Promise<Db> {
+  if (!db) {
+    console.log(`[map-server] Connecting to MongoDB (${mongoUri})...`);
+    const useDirect = !mongoUri.includes(',') && !mongoUri.includes('directConnection=');
+    mongoClient = new MongoClient(mongoUri, {
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000,
+      ...(useDirect ? { directConnection: true } : {}),
+    });
+    await mongoClient.connect();
+    db = mongoClient.db(dbName);
+    console.log(`[map-server] Connected to MongoDB database "${dbName}"`);
+  }
+  return db;
+}
 
 interface AuthPayload {
   playerId: string;
@@ -51,16 +72,10 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   }
 }
 
-interface MemberRow extends RowDataPacket {
-  map_id: string;
-}
-
 async function verifyMapMembership(mapId: string, playerId: string): Promise<boolean> {
-  const [rows] = await pool.query<MemberRow[]>(
-    'SELECT map_id FROM map_members WHERE map_id = ? AND player_id = ? LIMIT 1',
-    [mapId, playerId]
-  );
-  return rows.length > 0;
+  const database = await getDb();
+  const doc = await database.collection('map_members').findOne({ mapId, playerId });
+  return Boolean(doc);
 }
 
 function resolveMapPath(mapId: string): string {
@@ -74,6 +89,87 @@ app.use(express.json({ limit: '25mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'voxel-sandbox-map-server', dataDir });
+});
+
+/**
+ * GET /maps/:mapId/chunks?cx=256&cz=256&radius=3
+ * Generates/loads 8KM x 8KM chunks around (cx, cz), applies saved block edits, and returns base64 chunk buffers.
+ */
+app.get('/maps/:mapId/chunks', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const mapId = String(req.params.mapId || '');
+    const isMember = await verifyMapMembership(mapId, req.user!.playerId);
+    if (!isMember) {
+      res.status(403).json({ error: 'You are not a member of this map' });
+      return;
+    }
+
+    const filePath = resolveMapPath(mapId);
+    let seed = 1337;
+    let modBlocks: Array<[number, number, number, number]> = [];
+    try {
+      const raw = await fs.readFile(filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as { world?: { seed?: number; blocks?: Array<[number, number, number, number]> } };
+      if (typeof parsed.world?.seed === 'number') seed = parsed.world.seed | 0;
+      if (Array.isArray(parsed.world?.blocks)) modBlocks = parsed.world.blocks;
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+    }
+
+    const centerCx = Math.max(0, Math.min(CHUNKS_PER_AXIS - 1, Math.floor(Number(req.query.cx ?? SPAWN_X / CHUNK_SIZE))));
+    const centerCz = Math.max(0, Math.min(CHUNKS_PER_AXIS - 1, Math.floor(Number(req.query.cz ?? SPAWN_Z / CHUNK_SIZE))));
+    const radius = Math.max(0, Math.min(10, Math.floor(Number(req.query.radius ?? 6))));
+
+    // Index sparse modified blocks by "cx,cz" for O(1) lookup per chunk
+    const modsByChunk = new Map<string, Array<[number, number, number, number]>>();
+    for (const entry of modBlocks) {
+      if (!Array.isArray(entry) || entry.length < 4) continue;
+      const [bx, by, bz, type] = entry;
+      const mcx = Math.floor(bx / CHUNK_SIZE);
+      const mcz = Math.floor(bz / CHUNK_SIZE);
+      if (Math.abs(mcx - centerCx) > radius || Math.abs(mcz - centerCz) > radius) continue;
+      const key = `${mcx},${mcz}`;
+      let list = modsByChunk.get(key);
+      if (!list) {
+        list = [];
+        modsByChunk.set(key, list);
+      }
+      list.push([bx - mcx * CHUNK_SIZE, by, bz - mcz * CHUNK_SIZE, type]);
+    }
+
+    const chunks: Array<{ cx: number; cz: number; dataBase64: string }> = [];
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = centerCx + dx;
+        const cz = centerCz + dz;
+        if (cx < 0 || cz < 0 || cx >= CHUNKS_PER_AXIS || cz >= CHUNKS_PER_AXIS) continue;
+
+        const data = generateChunk(seed, cx, cz);
+        const mods = modsByChunk.get(`${cx},${cz}`);
+        if (mods) {
+          for (const [lx, y, lz, type] of mods) {
+            if (lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE && y >= 0 && y < WORLD_HEIGHT) {
+              data[lx + lz * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE] = type;
+            }
+          }
+        }
+        chunks.push({ cx, cz, dataBase64: Buffer.from(data).toString('base64') });
+      }
+    }
+
+    const spawnY = getSurfaceHeight(seed, SPAWN_X, SPAWN_Z);
+    res.json({
+      seed,
+      worldSize: WORLD_SIZE,
+      chunkSize: CHUNK_SIZE,
+      worldHeight: WORLD_HEIGHT,
+      spawn: { x: SPAWN_X + 0.5, y: spawnY + 1.4, z: SPAWN_Z + 0.5 },
+      chunks,
+    });
+  } catch (err) {
+    console.error('GET /maps/:mapId/chunks error:', err);
+    res.status(500).json({ error: 'Failed to generate/stream chunks' });
+  }
 });
 
 /**
@@ -144,7 +240,14 @@ app.post('/maps/:mapId/upload', requireAuth, async (req: AuthenticatedRequest, r
   }
 });
 
-app.listen(port, () => {
-  console.log(`[map-server] Map file upload/download server listening on http://localhost:${port}`);
-  console.log(`[map-server] Using map storage directory: ${path.join(dataDir, 'maps')}`);
-});
+getDb()
+  .then(() => {
+    app.listen(port, () => {
+      console.log(`[map-server] Map file upload/download server listening on http://localhost:${port}`);
+      console.log(`[map-server] Using map storage directory: ${path.join(dataDir, 'maps')}`);
+    });
+  })
+  .catch((err) => {
+    console.error('[map-server] Failed to connect to MongoDB:', err);
+    process.exit(1);
+  });
