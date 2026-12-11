@@ -24,7 +24,8 @@ interface ClientConnection {
   thirdPerson?: boolean;
 }
 
-const DAY_LENGTH_SECONDS = 240;
+const DAY_PHASE_SECONDS = 48 * 60; // 48 minutes actual daytime (time 0.25..0.75)
+const NIGHT_PHASE_SECONDS = 12 * 60; // 12 minutes actual nighttime (time 0.75..1.0 and 0.0..0.25)
 
 export class MapRoom {
   public readonly mapId: string;
@@ -157,7 +158,8 @@ export class MapRoom {
   }
 
   isNightTime(): boolean {
-    return this.environment.time < 0.24 || this.environment.time > 0.76;
+    const t = ((this.environment.time % 1) + 1) % 1;
+    return t < 0.25 || t >= 0.75;
   }
 
   isPaused(): boolean {
@@ -579,7 +581,8 @@ export class MapRoom {
     const dt = 1 / this.tickRateHz;
     this.tickCount++;
     if (!this.environment.timeFrozen) {
-      this.environment.time = (this.environment.time + dt / DAY_LENGTH_SECONDS) % 1;
+      const rate = this.isNightTime() ? 0.5 / NIGHT_PHASE_SECONDS : 0.5 / DAY_PHASE_SECONDS;
+      this.environment.time = (this.environment.time + dt * rate) % 1;
     }
 
     if (this.clients.size === 0) {

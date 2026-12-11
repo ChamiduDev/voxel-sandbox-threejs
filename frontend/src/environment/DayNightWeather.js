@@ -13,8 +13,9 @@ export class DayNightWeather {
     this.scene = scene;
     this.world = world;
 
-    this.dayLength = 180;          // seconds for a full 24h cycle
-    this.time = 0.28;              // 0..1 (0 = midnight, 0.5 = noon)
+    this.dayPhaseSeconds = 48 * 60;   // 48 minutes actual daytime (0.25..0.75)
+    this.nightPhaseSeconds = 12 * 60; // 12 minutes actual nighttime (0.75..0.25)
+    this.time = 0.28;                 // 0..1 (0 = midnight, 0.5 = noon)
     this.timeScale = 1;
     this.timeFrozen = false;
 
@@ -133,8 +134,8 @@ export class DayNightWeather {
   }
 
   isNight() {
-    const hour = (((this.time % 1) + 1) % 1) * 24;
-    return hour >= 19 || hour < 6;
+    const t = ((this.time % 1) + 1) % 1;
+    return t < 0.25 || t >= 0.75;
   }
 
   cycleWeather() {
@@ -186,7 +187,8 @@ export class DayNightWeather {
   update(dt, playerPos) {
     /* ---- Time (locked when timeFrozen) ---- */
     if (!this.timeFrozen) {
-      this.time += (dt * this.timeScale) / this.dayLength;
+      const rate = this.isNight() ? 0.5 / this.nightPhaseSeconds : 0.5 / this.dayPhaseSeconds;
+      this.time += dt * this.timeScale * rate;
       if (this.time >= 1) this.time -= 1;
     }
 
