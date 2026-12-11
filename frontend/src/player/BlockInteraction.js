@@ -16,6 +16,11 @@ import {
   FARMLAND,
   BERRY_BUSH_RIPE,
   BERRY_BUSH_EMPTY,
+  DOOR_BOTTOM,
+  DOOR_TOP,
+  DOOR_BOTTOM_OPEN,
+  DOOR_TOP_OPEN,
+  isDoorBlock,
   BLOCK_DEFS
 } from '../world/World.js';
 import { createCrackTexture } from '../world/Textures.js';
@@ -25,6 +30,7 @@ import {
   TOOL_STONE_PICKAXE,
   TOOL_STONE_HOE,
   ITEM_TORCH,
+  ITEM_DOOR,
   FOOD_APPLE,
   FOOD_BERRIES,
   FOOD_DEFS,
@@ -139,6 +145,9 @@ export class BlockInteraction {
     this.mobManager = mobManager;
     this.torchManager = torchManager || null;
     this.onStateChange = onStateChange || null;
+    this.playerId = 'local';
+    this.isServerOwner = false;
+    this._lastDoorToastAt = 0;
 
     this.maxDistance = 6;
     this.meleeRange = 4.2;
@@ -411,9 +420,33 @@ export class BlockInteraction {
   /* ------------------------------------------------------------------ */
   /*  Block mining                                                      */
   /* ------------------------------------------------------------------ */
+  getDoorBaseY(x, y, z, type) {
+    if (type === DOOR_TOP || type === DOOR_TOP_OPEN) return y - 1;
+    return y;
+  }
+
+  canBreakDoor(x, y, z) {
+    if (this.isServerOwner) return true;
+    const type = this.world.getBlock(x, y, z);
+    const baseY = this.getDoorBaseY(x, y, z, type);
+    const owner = this.world.doorOwners?.get(`${x},${baseY},${z}`) || this.world.doorOwners?.get(`${x},${y},${z}`);
+    if (!owner) return true;
+    return owner === this.playerId;
+  }
+
   handleMining(dt) {
     if (!this.leftDown || !this.target) {
       this.resetMining();
+      return;
+    }
+
+    if (isDoorBlock(this.target.type) && !this.canBreakDoor(this.target.x, this.target.y, this.target.z)) {
+      this.resetMining();
+      const now = performance.now();
+      if (now - this._lastDoorToastAt > 1500) {
+        this._lastDoorToastAt = now;
+        this.hud.showToast('Only the door owner or server owner can break this door!', 2.0);
+      }
       return;
     }
 
@@ -471,6 +504,21 @@ export class BlockInteraction {
       return;
     }
 
+    if (isDoorBlock(t.type)) {
+      if (!this.canBreakDoor(t.x, t.y, t.z)) return;
+      const baseY = this.getDoorBaseY(t.x, t.y, t.z, t.type);
+      this.world.setBlock(t.x, baseY, t.z, AIR);
+      this.world.setBlock(t.x, baseY + 1, t.z, AIR);
+      this.world.doorOwners?.delete(`${t.x},${baseY},${t.z}`);
+      this.world.doorOwners?.delete(`${t.x},${baseY + 1},${t.z}`);
+      if (!this.isServerOwner) {
+        this.hud.addItem(ITEM_DOOR, 1);
+      }
+      this.particles.spawn(t.x, baseY + 0.8, t.z, def.color, 14);
+      if (this.onStateChange) this.onStateChange();
+      return;
+    }
+
     this.world.setBlock(t.x, t.y, t.z, AIR);
 
     // Pop any torches attached to this block back into inventory
@@ -525,6 +573,18 @@ export class BlockInteraction {
       return;
     }
 
+    // 1b. Toggle door open/closed on right-click
+    if (this.target && isDoorBlock(this.target.type)) {
+      const t = this.target;
+      const baseY = this.getDoorBaseY(t.x, t.y, t.z, t.type);
+      const isClosed = t.type === DOOR_BOTTOM || t.type === DOOR_TOP;
+      this.world.setBlock(t.x, baseY, t.z, isClosed ? DOOR_BOTTOM_OPEN : DOOR_BOTTOM);
+      this.world.setBlock(t.x, baseY + 1, t.z, isClosed ? DOOR_TOP_OPEN : DOOR_TOP);
+      this.player.swing();
+      if (this.onStateChange) this.onStateChange();
+      return;
+    }
+
     // 2. Eat held food item if hp < maxHp
     if (isFood(selected)) {
       this.tryEatSelectedFood();
@@ -547,6 +607,44 @@ export class BlockInteraction {
         this.player.swing();
         if (this.onStateChange) this.onStateChange();
       }
+      return;
+    }
+
+    // 3b. Place 2-block tall Door
+    if (selected === ITEM_DOOR) {
+      if (!this.hud.hasItem(ITEM_DOOR)) return;
+      if (t.nx === 0 && t.ny === 0 && t.nz === 0) return;
+      const px = t.x + t.nx;
+      const py = t.y + t.ny;
+      const pz = t.z + t.nz;
+      const b0 = this.world.getBlock(px, py, pz);
+      const b1 = this.world.getBlock(px, py + 1, pz);
+      if ((b0 !== AIR && b0 !== WATER) || (b1 !== AIR && b1 !== WATER)) return;
+      if (this.torchManager && (this.torchManager.hasTorchAt(px, py, pz) || this.torchManager.hasTorchAt(px, py + 1, pz))) return;
+
+      const hw = this.player.width / 2;
+      const pMinX = this.player.position.x - hw;
+      const pMaxX = this.player.position.x + hw;
+      const pMinY = this.player.position.y;
+      const pMaxY = this.player.position.y + this.player.height;
+      const pMinZ = this.player.position.z - hw;
+      const pMaxZ = this.player.position.z + hw;
+      if (
+        pMaxX > px && pMinX < px + 1 &&
+        pMaxY > py && pMinY < py + 2 &&
+        pMaxZ > pz && pMinZ < pz + 1
+      ) {
+        return;
+      }
+
+      this.world.doorOwners?.set(`${px},${py},${pz}`, this.playerId);
+      this.world.doorOwners?.set(`${px},${py + 1},${pz}`, this.playerId);
+      this.world.setBlock(px, py, pz, DOOR_BOTTOM);
+      this.world.setBlock(px, py + 1, pz, DOOR_TOP);
+      this.hud.addItem(ITEM_DOOR, -1);
+      this.particles.spawn(px, py + 0.8, pz, BLOCK_DEFS[DOOR_BOTTOM].color, 10, 0.25, 0.45, 0.5);
+      this.player.swing();
+      if (this.onStateChange) this.onStateChange();
       return;
     }
 

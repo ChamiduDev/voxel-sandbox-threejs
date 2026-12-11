@@ -41,7 +41,8 @@ export class MapRoom {
   private mapState: MapJsonState | null = null;
   private blockMap = new Map<string, number>();
   private berryTimers = new Map<string, number>();
-  private torchSet = new Set<string>();
+  private torchMap = new Map<string, { x: number; y: number; z: number; nx: number; ny: number; nz: number }>();
+  private doorOwners = new Map<string, string>();
   private terrain!: TerrainQuery;
   private simulator!: EntitySimulator;
   private environment: EnvironmentState = {
@@ -91,10 +92,31 @@ export class MapRoom {
     this.terrain = new TerrainQuery(this.mapState.world.seed, this.blockMap);
     this.simulator = new EntitySimulator(this.terrain);
 
-    this.torchSet.clear();
+    this.torchMap.clear();
     if (Array.isArray(this.mapState.torches)) {
-      for (const t of this.mapState.torches) {
-        this.torchSet.add(`${t.x},${t.y},${t.z}`);
+      for (const t of this.mapState.torches as Array<Record<string, number> | number[]>) {
+        if (Array.isArray(t) && t.length >= 3) {
+          const [x, y, z, nx = 0, ny = 1, nz = 0] = t;
+          this.torchMap.set(`${x},${y},${z}`, { x, y, z, nx, ny, nz });
+        } else if (t && !Array.isArray(t) && typeof t === 'object' && typeof t.x === 'number') {
+          this.torchMap.set(`${t.x},${t.y},${t.z}`, {
+            x: t.x,
+            y: t.y,
+            z: t.z,
+            nx: typeof t.nx === 'number' ? t.nx : 0,
+            ny: typeof t.ny === 'number' ? t.ny : 1,
+            nz: typeof t.nz === 'number' ? t.nz : 0,
+          });
+        }
+      }
+    }
+
+    this.doorOwners.clear();
+    if (Array.isArray(this.mapState.doorOwners)) {
+      for (const [k, ownerId] of this.mapState.doorOwners) {
+        if (typeof k === 'string' && typeof ownerId === 'string') {
+          this.doorOwners.set(k, ownerId);
+        }
       }
     }
 
@@ -341,10 +363,8 @@ export class MapRoom {
 
     this.ensureWildlifeNear(player.x, player.y, player.z);
 
-    const torches = Array.from(this.torchSet).map((k) => {
-      const [x, y, z] = k.split(',').map(Number);
-      return { x, y, z };
-    });
+    const torches = Array.from(this.torchMap.values());
+    const doorOwners = Array.from(this.doorOwners.entries());
 
     this.sendJson(ws, {
       type: 'welcome',
@@ -354,6 +374,7 @@ export class MapRoom {
       interestRadius: this.interestRadius,
       environment: this.getEnvironment(),
       torches,
+      doorOwners,
       savedState,
       serverTime: Date.now(),
     });
@@ -434,6 +455,21 @@ export class MapRoom {
         blockType >= 0
       ) {
         const key = `${x},${y},${z}`;
+        const existingType = this.blockMap.get(key);
+        const isDoorExisting = existingType === 23 || existingType === 24 || existingType === 25 || existingType === 26;
+        const isDoorNew = blockType === 23 || blockType === 24 || blockType === 25 || blockType === 26;
+
+        if (isDoorExisting && blockType === 0) {
+          const ownerId = this.doorOwners.get(key);
+          if (conn.role !== 'owner' && ownerId && ownerId !== playerId) {
+            this.sendJson(conn.ws, { type: 'block_revert', x, y, z, blockType: existingType });
+            return;
+          }
+          this.doorOwners.delete(key);
+        } else if (isDoorNew && !this.doorOwners.has(key)) {
+          this.doorOwners.set(key, playerId);
+        }
+
         this.blockMap.set(key, blockType);
         if (blockType === BERRY_BUSH_EMPTY) {
           this.berryTimers.set(key, 24 + Math.random() * 14);
@@ -462,13 +498,16 @@ export class MapRoom {
       const x = Number(msg.x);
       const y = Number(msg.y);
       const z = Number(msg.z);
+      const nx = Number.isInteger(Number(msg.nx)) ? Number(msg.nx) : 0;
+      const ny = Number.isInteger(Number(msg.ny)) ? Number(msg.ny) : 1;
+      const nz = Number.isInteger(Number(msg.nz)) ? Number(msg.nz) : 0;
       const action = msg.action === 'remove' ? 'remove' : 'add';
       if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z)) {
         const key = `${x},${y},${z}`;
-        if (action === 'add') this.torchSet.add(key);
-        else this.torchSet.delete(key);
+        if (action === 'add') this.torchMap.set(key, { x, y, z, nx, ny, nz });
+        else this.torchMap.delete(key);
         this.dirty = true;
-        this.pendingTorchChanges.push({ x, y, z, action, playerId });
+        this.pendingTorchChanges.push({ x, y, z, nx, ny, nz, action, playerId });
       }
     } else if (msg.type === 'drop_spawn') {
       const id = typeof msg.id === 'string' ? msg.id : '';
@@ -658,10 +697,8 @@ export class MapRoom {
       blocks.push([x, y, z, type]);
     }
 
-    const torches = Array.from(this.torchSet).map((k) => {
-      const [x, y, z] = k.split(',').map(Number);
-      return { x, y, z };
-    });
+    const torches = Array.from(this.torchMap.values());
+    const doorOwners = Array.from(this.doorOwners.entries());
 
     const entities: LiveEntityState[] = Array.from(this.entities.values()).map((e) => ({
       id: e.id,
@@ -681,6 +718,7 @@ export class MapRoom {
     this.mapState.paused = this.paused;
     this.mapState.world.blocks = blocks;
     this.mapState.torches = torches;
+    this.mapState.doorOwners = doorOwners;
     this.mapState.entities = entities;
     this.mapState.environment = { ...this.environment };
     await writeMapFile(this.mapId, this.mapState);

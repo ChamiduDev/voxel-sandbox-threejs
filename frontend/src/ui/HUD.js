@@ -14,6 +14,7 @@ import {
   TOOL_PICKAXE,
   TOOL_HOE,
   ITEM_TORCH,
+  ITEM_DOOR,
   isTool,
   isFood,
   isMaterialItem,
@@ -45,6 +46,7 @@ export class HUD {
     this.inventory = new Map();
     this.hotbarSlots = new Array(HOTBAR_SIZE).fill(null);
     this.selected = 0;
+    this.isServerOwner = false;
     this.onSelectSlot = null;
     this.onInventoryChange = null;
 
@@ -168,8 +170,8 @@ export class HUD {
       if (item === null) {
         ui.countEl.textContent = '';
         ui.el.style.opacity = '0.55';
-      } else if (INFINITE_STARTER_TOOLS.has(item)) {
-        ui.countEl.textContent = '';
+      } else if (this.isInfiniteItem(item)) {
+        ui.countEl.textContent = item === ITEM_DOOR ? '∞' : '';
         ui.el.style.opacity = '1';
       } else {
         const n = this.inventory.get(item) || 0;
@@ -269,8 +271,27 @@ export class HUD {
   /* ------------------------------------------------------------------ */
   /*  Inventory operations                                              */
   /* ------------------------------------------------------------------ */
+  isInfiniteItem(type) {
+    return INFINITE_STARTER_TOOLS.has(type) || (this.isServerOwner && type === ITEM_DOOR);
+  }
+
+  setServerOwner(enabled) {
+    this.isServerOwner = Boolean(enabled);
+    if (this.isServerOwner) {
+      if (!this.inventory.has(ITEM_DOOR)) {
+        this.inventory.set(ITEM_DOOR, 1);
+      }
+      if (!this.hotbarSlots.includes(ITEM_DOOR)) {
+        const emptyIdx = this.hotbarSlots.indexOf(null);
+        if (emptyIdx !== -1) this.hotbarSlots[emptyIdx] = ITEM_DOOR;
+      }
+    }
+    this.refreshHotbar();
+    if (this.onInventoryChange) this.onInventoryChange();
+  }
+
   addItem(type, amount) {
-    if (INFINITE_STARTER_TOOLS.has(type)) return;
+    if (this.isInfiniteItem(type)) return;
 
     const cur = this.inventory.get(type) || 0;
     const next = Math.max(0, Math.min(999, cur + amount));
@@ -297,12 +318,12 @@ export class HUD {
   }
 
   getItemCount(type) {
-    if (INFINITE_STARTER_TOOLS.has(type)) return 1;
+    if (this.isInfiniteItem(type)) return 1;
     return this.inventory.get(type) || 0;
   }
 
   hasItem(type, amount = 1) {
-    if (INFINITE_STARTER_TOOLS.has(type)) return true;
+    if (this.isInfiniteItem(type)) return true;
     return (this.inventory.get(type) || 0) >= amount;
   }
 

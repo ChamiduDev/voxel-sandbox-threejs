@@ -34,7 +34,8 @@ export interface MapJsonState {
     blocks: Array<[number, number, number, number]>;
     berryTimers: Array<[string, number]>;
   };
-  torches: Array<{ x: number; y: number; z: number }>;
+  torches: Array<{ x: number; y: number; z: number; nx?: number; ny?: number; nz?: number }>;
+  doorOwners?: Array<[string, string]>;
   entities?: LiveEntityState[];
   environment: {
     time: number;
@@ -125,6 +126,9 @@ export interface TorchChange {
   x: number;
   y: number;
   z: number;
+  nx?: number;
+  ny?: number;
+  nz?: number;
   action: 'add' | 'remove';
   playerId: string;
 }

@@ -33,6 +33,14 @@ export const PINE_LEAVES = 19;
 export const BIRCH_WOOD = 20;
 export const BIRCH_LEAVES = 21;
 export const AUTUMN_LEAVES = 22;
+export const DOOR_BOTTOM = 23;
+export const DOOR_TOP = 24;
+export const DOOR_BOTTOM_OPEN = 25;
+export const DOOR_TOP_OPEN = 26;
+
+export function isDoorBlock(type) {
+  return type === DOOR_BOTTOM || type === DOOR_TOP || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN;
+}
 
 export const BLOCK_DEFS = {
   [GRASS]:            { name: 'Grass Block',      top: 'grass_top',        side: 'grass_side',       bottom: 'dirt',             hardness: 0.55, solid: true,  opaque: true,  color: 0x6aa84f },
@@ -56,7 +64,11 @@ export const BLOCK_DEFS = {
   [PINE_LEAVES]:      { name: 'Pine Leaves',      top: 'leaves_pine',      side: 'leaves_pine',      bottom: 'leaves_pine',      hardness: 0.25, solid: true,  opaque: true,  color: 0x22421a },
   [BIRCH_WOOD]:       { name: 'Birch Log',        top: 'log_birch_top',    side: 'log_birch_side',   bottom: 'log_birch_top',    hardness: 1.00, solid: true,  opaque: true,  color: 0xcccccc },
   [BIRCH_LEAVES]:     { name: 'Birch Leaves',     top: 'leaves_birch',     side: 'leaves_birch',     bottom: 'leaves_birch',     hardness: 0.25, solid: true,  opaque: true,  color: 0x5a8f3c },
-  [AUTUMN_LEAVES]:    { name: 'Autumn Leaves',    top: 'leaves_autumn',    side: 'leaves_autumn',    bottom: 'leaves_autumn',    hardness: 0.25, solid: true,  opaque: true,  color: 0xbf6a24 }
+  [AUTUMN_LEAVES]:    { name: 'Autumn Leaves',    top: 'leaves_autumn',    side: 'leaves_autumn',    bottom: 'leaves_autumn',    hardness: 0.25, solid: true,  opaque: true,  color: 0xbf6a24 },
+  [DOOR_BOTTOM]:      { name: 'Wooden Door',      top: 'planks',           side: 'door_bottom',      bottom: 'planks',           hardness: 1.20, solid: true,  opaque: false, color: 0x8b5a2b },
+  [DOOR_TOP]:         { name: 'Wooden Door',      top: 'planks',           side: 'door_top',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: false, color: 0x8b5a2b },
+  [DOOR_BOTTOM_OPEN]: { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
+  [DOOR_TOP_OPEN]:    { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b }
 };
 
 /* ------------------------------------------------------------------ */
@@ -169,6 +181,7 @@ export class World {
     this.dirtyChunks = new Set();
     this.modifiedBlocks = new Map();
     this.berryTimers = new Map();
+    this.doorOwners = new Map();
     this.treePositions = [];
     this.seed = 0;
 
@@ -217,6 +230,7 @@ export class World {
     this.dirtyChunks.clear();
     this.modifiedBlocks.clear();
     this.berryTimers.clear();
+    this.doorOwners.clear();
 
     this.streamingMode = true;
     this.worldSize = worldSize;
@@ -421,13 +435,15 @@ export class World {
     for (const [key, timeLeft] of this.berryTimers) {
       berryTimers.push([key, Math.max(0.1, Number(timeLeft.toFixed(2)))]);
     }
-    return { seed: this.seed, blocks, berryTimers };
+    const doorOwners = Array.from(this.doorOwners.entries());
+    return { seed: this.seed, blocks, berryTimers, doorOwners };
   }
 
   reset(newSeed = 0) {
     this.seed = newSeed | 0;
     this.modifiedBlocks.clear();
     this.berryTimers.clear();
+    this.doorOwners.clear();
     this.dirtyChunks.clear();
     this.treePositions = [];
 
@@ -468,6 +484,14 @@ export class World {
         const [x, y, z] = key.split(',').map(Number);
         if (this.getBlock(x, y, z) === BERRY_BUSH_EMPTY && typeof timeLeft === 'number') {
           this.berryTimers.set(key, Math.max(0.1, timeLeft));
+        }
+      }
+    }
+    this.doorOwners.clear();
+    if (Array.isArray(data.doorOwners)) {
+      for (const [key, ownerId] of data.doorOwners) {
+        if (typeof key === 'string' && typeof ownerId === 'string') {
+          this.doorOwners.set(key, ownerId);
         }
       }
     }

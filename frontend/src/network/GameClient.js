@@ -14,6 +14,7 @@ export class GameClient {
     this.hud = hud;
     this.mobManager = mobManager;
     this.torchManager = torchManager;
+    this.interaction = null;
     this.resources = new ResourceManager();
 
     this.backendUrl = DEFAULT_BACKEND_URL;
@@ -43,6 +44,14 @@ export class GameClient {
     this.scene.add(this.remoteGroup);
     this.remotePlayers = new Map();
     this.syncedDropIds = new Set();
+
+    if (this.torchManager) {
+      this.torchManager.onTorchChange = (tc) => {
+        if (this.connected) {
+          this.sendJson({ type: 'torch_change', ...tc });
+        }
+      };
+    }
     this.entitySyncTimer = 0;
 
     if (this.mobManager) {
@@ -264,7 +273,7 @@ export class GameClient {
       version: 1,
       savedAt: Date.now(),
       world: this.world.serializeState(),
-      torches: [],
+      torches: this.torchManager ? this.torchManager.serialize() : [],
       environment: {
         time: this.environment ? this.environment.time : 0.25,
         weather: this.environment ? this.environment.weather : 'clear',
@@ -462,6 +471,20 @@ export class GameClient {
       if (typeof msg.tickRateHz === 'number' && msg.tickRateHz > 0) {
         this.sendInterval = 1 / msg.tickRateHz;
       }
+      const ownerFlag = this.isOwner();
+      if (this.hud && typeof this.hud.setServerOwner === 'function') {
+        this.hud.setServerOwner(ownerFlag);
+      }
+      if (this.interaction) {
+        this.interaction.playerId = msg.playerId || this.user?.id || 'local';
+        this.interaction.isServerOwner = ownerFlag;
+      }
+      if (Array.isArray(msg.doorOwners) && this.world?.doorOwners) {
+        this.world.doorOwners.clear();
+        for (const [k, ownerId] of msg.doorOwners) {
+          this.world.doorOwners.set(k, ownerId);
+        }
+      }
       if (msg.environment) this.applyRemoteEnvironment(msg.environment);
       if (Array.isArray(msg.torches) && this.torchManager && typeof this.torchManager.load === 'function') {
         this.torchManager.load(msg.torches);
@@ -469,6 +492,17 @@ export class GameClient {
       if (msg.savedState) {
         this.applySavedPlayerState(msg.savedState);
       }
+      return;
+    }
+
+    if (msg.type === 'block_revert') {
+      this.applyingRemote = true;
+      try {
+        this.world.setBlock(msg.x, msg.y, msg.z, msg.blockType, true);
+      } finally {
+        this.applyingRemote = false;
+      }
+      if (this.hud) this.hud.showToast('Only the door owner or server owner can break this door!', 2.0);
       return;
     }
 
@@ -482,6 +516,11 @@ export class GameClient {
         try {
           for (const bc of msg.blockChanges) {
             if (bc.playerId === this.user?.id) continue;
+            if ((bc.type === 23 || bc.type === 24 || bc.type === 25 || bc.type === 26) && this.world.doorOwners && !this.world.doorOwners.has(`${bc.x},${bc.y},${bc.z}`)) {
+              this.world.doorOwners.set(`${bc.x},${bc.y},${bc.z}`, bc.playerId);
+            } else if (bc.type === 0 && this.world.doorOwners) {
+              this.world.doorOwners.delete(`${bc.x},${bc.y},${bc.z}`);
+            }
             if (this.world.getBlock(bc.x, bc.y, bc.z) !== bc.type) {
               this.world.setBlock(bc.x, bc.y, bc.z, bc.type, true);
             }
@@ -553,9 +592,18 @@ export class GameClient {
         for (const tc of msg.torchChanges) {
           if (tc.playerId === this.user?.id) continue;
           if (tc.action === 'add' && typeof this.torchManager.placeTorch === 'function') {
-            this.torchManager.placeTorch(tc.x, tc.y, tc.z);
-          } else if (tc.action === 'remove' && typeof this.torchManager.removeTorch === 'function') {
-            this.torchManager.removeTorch(tc.x, tc.y, tc.z);
+            this.torchManager.placeTorch(
+              tc.x,
+              tc.y,
+              tc.z,
+              tc.nx ?? 0,
+              tc.ny ?? 1,
+              tc.nz ?? 0,
+              true,
+              true
+            );
+          } else if (tc.action === 'remove' && typeof this.torchManager.removeTorchAt === 'function') {
+            this.torchManager.removeTorchAt(tc.x, tc.y, tc.z, true);
           }
         }
       }

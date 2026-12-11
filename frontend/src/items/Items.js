@@ -7,6 +7,7 @@ export const TOOL_STONE_HOE = 'stone_hoe';
 
 export const ITEM_STICK = 'stick';
 export const ITEM_TORCH = 'torch';
+export const ITEM_DOOR = 'door';
 
 export const FOOD_APPLE = 'apple';
 export const FOOD_BERRIES = 'berries';
@@ -22,7 +23,8 @@ export const TOOL_DEFS = {
 
 export const MATERIAL_DEFS = {
   [ITEM_STICK]: { name: 'Stick' },
-  [ITEM_TORCH]: { name: 'Torch' }
+  [ITEM_TORCH]: { name: 'Torch' },
+  [ITEM_DOOR]: { name: 'Wooden Door' }
 };
 
 export const FOOD_DEFS = {
@@ -60,6 +62,15 @@ export const CRAFTING_RECIPES = [
     ],
     output: { item: ITEM_TORCH, count: 4 },
     note: 'Light up caves and shelters'
+  },
+  {
+    id: 'craft_door',
+    title: 'Wooden Door',
+    ingredients: [
+      { item: PLANKS, count: 6 }
+    ],
+    output: { item: ITEM_DOOR, count: 1 },
+    note: '2-block tall door (protected by owner)'
   },
   {
     id: 'craft_stone_pickaxe',

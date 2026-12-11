@@ -16,6 +16,7 @@ export class TorchManager {
 
     this.torches = new Map(); // "x,y,z" -> { key, x, y, z, nx, ny, nz, mesh, flame, flamePos, phase }
     this.time = 0;
+    this.onTorchChange = null;
 
     /* Shared geometries & materials for 60 FPS */
     this.shaftGeo = new THREE.BoxGeometry(0.11, 0.56, 0.11);
@@ -64,8 +65,9 @@ export class TorchManager {
     return this.world.isSolid(sx, sy, sz);
   }
 
-  placeTorch(x, y, z, nx, ny, nz) {
-    if (!this.canPlaceAt(x, y, z, nx, ny, nz)) return false;
+  placeTorch(x, y, z, nx = 0, ny = 1, nz = 0, skipSupportCheck = false, silent = false) {
+    if (!skipSupportCheck && !this.canPlaceAt(x, y, z, nx, ny, nz)) return false;
+    if (this.hasTorchAt(x, y, z)) return false;
 
     const root = new THREE.Group();
 
@@ -119,15 +121,21 @@ export class TorchManager {
       flamePos,
       phase: Math.random() * Math.PI * 2
     });
+    if (!silent && this.onTorchChange) {
+      this.onTorchChange({ x, y, z, nx, ny, nz, action: 'add' });
+    }
     return true;
   }
 
-  removeTorchAt(x, y, z) {
+  removeTorchAt(x, y, z, silent = false) {
     const key = this.keyOf(x, y, z);
     const t = this.torches.get(key);
     if (!t) return false;
     this.group.remove(t.mesh);
     this.torches.delete(key);
+    if (!silent && this.onTorchChange) {
+      this.onTorchChange({ x, y, z, action: 'remove' });
+    }
     return true;
   }
 
@@ -149,6 +157,9 @@ export class TorchManager {
     for (const t of toDelete) {
       this.group.remove(t.mesh);
       this.torches.delete(t.key);
+      if (this.onTorchChange) {
+        this.onTorchChange({ x: t.x, y: t.y, z: t.z, action: 'remove' });
+      }
       removed++;
     }
     return removed;
@@ -177,9 +188,21 @@ export class TorchManager {
     this.clearAll();
     if (!Array.isArray(entries)) return;
     for (const e of entries) {
-      if (!Array.isArray(e) || e.length < 6) continue;
-      const [x, y, z, nx, ny, nz] = e;
-      this.placeTorch(x, y, z, nx, ny, nz);
+      if (Array.isArray(e) && e.length >= 3) {
+        const [x, y, z, nx = 0, ny = 1, nz = 0] = e;
+        this.placeTorch(x, y, z, nx, ny, nz, true, true);
+      } else if (e && typeof e === 'object' && typeof e.x === 'number') {
+        this.placeTorch(
+          e.x,
+          e.y,
+          e.z,
+          typeof e.nx === 'number' ? e.nx : 0,
+          typeof e.ny === 'number' ? e.ny : 1,
+          typeof e.nz === 'number' ? e.nz : 0,
+          true,
+          true
+        );
+      }
     }
   }
 

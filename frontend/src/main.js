@@ -383,6 +383,7 @@ function enterWorld() {
 }
 
 const gameClient = new GameClient({ scene, world, player, environment, hud, mobManager, torchManager });
+gameClient.interaction = interaction;
 gameClient.resources.onProgress = ({ loaded, total, currentFile, done, downloadedCount }) => {
   if (!resourceSyncWrap || !resourceSyncLabel || !resourceSyncFill) return;
   const pct = total > 0 ? Math.round((loaded / total) * 100) : 100;
