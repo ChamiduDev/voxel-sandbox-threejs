@@ -23,6 +23,7 @@ export class Player {
     this.onGround = false;
     this.inWater = false;
     this.thirdPerson = false;
+    this.godMode = false;
 
     /* Health & combat state */
     this.maxHp = 20;
@@ -138,8 +139,14 @@ export class Player {
     this.position.set(x, y, z);
   }
 
+  toggleGodMode() {
+    this.godMode = !this.godMode;
+    this.velocity.set(0, 0, 0);
+    return this.godMode;
+  }
+
   takeDamage(amount, knockbackDir = null) {
-    if (this.dead || this.invulnTimer > 0 || amount <= 0) return false;
+    if (this.godMode || this.dead || this.invulnTimer > 0 || amount <= 0) return false;
 
     this.hp = Math.max(0, this.hp - amount);
     this.invulnTimer = 0.85;
@@ -302,41 +309,54 @@ export class Player {
     );
     this.inWater = feetBlock === WATER;
 
-    let speed = input.sprint && !this.inWater ? 7.2 : 4.5;
-    if (this.inWater) speed *= 0.62;
-    if (!this.onGround && !this.inWater) speed *= 0.92;
+    if (this.godMode) {
+      const flySpeed = input.sprint ? 16 : 10.5;
+      let vy = 0;
+      if (input.jump) vy += flySpeed;
+      if (input.descend) vy -= flySpeed;
 
-    const targetVX = mx * speed;
-    const targetVZ = mz * speed;
-    const accel = this.onGround ? 22 : this.inWater ? 8 : 6;
-    const k = Math.min(1, accel * dt);
-
-    this.velocity.x += (targetVX - this.velocity.x) * k;
-    this.velocity.z += (targetVZ - this.velocity.z) * k;
-
-    if (this.inWater) {
-      this.velocity.y += 14 * dt;                       // buoyancy
-      this.velocity.y -= 9 * dt;                        // gravity
-      this.velocity.y = Math.max(-3.2, Math.min(3.2, this.velocity.y));
-      if (input.jump) this.velocity.y = 3.2;
+      this.velocity.set(mx * flySpeed, vy, mz * flySpeed);
+      this.position.x += this.velocity.x * dt;
+      this.position.y += this.velocity.y * dt;
+      this.position.z += this.velocity.z * dt;
+      this.onGround = false;
     } else {
-      this.velocity.y -= 30 * dt;
-      if (this.velocity.y < -55) this.velocity.y = -55;
-      if (input.jump && this.onGround) {
-        this.velocity.y = 9.2;
-        this.onGround = false;
-      }
-    }
+      let speed = input.sprint && !this.inWater ? 7.2 : 4.5;
+      if (this.inWater) speed *= 0.62;
+      if (!this.onGround && !this.inWater) speed *= 0.92;
 
-    this.onGround = false;
-    this.moveAxis('x', this.velocity.x * dt);
-    this.moveAxis('z', this.velocity.z * dt);
-    this.moveAxis('y', this.velocity.y * dt);
+      const targetVX = mx * speed;
+      const targetVZ = mz * speed;
+      const accel = this.onGround ? 22 : this.inWater ? 8 : 6;
+      const k = Math.min(1, accel * dt);
+
+      this.velocity.x += (targetVX - this.velocity.x) * k;
+      this.velocity.z += (targetVZ - this.velocity.z) * k;
+
+      if (this.inWater) {
+        this.velocity.y += 14 * dt;                       // buoyancy
+        this.velocity.y -= 9 * dt;                        // gravity
+        this.velocity.y = Math.max(-3.2, Math.min(3.2, this.velocity.y));
+        if (input.jump) this.velocity.y = 3.2;
+      } else {
+        this.velocity.y -= 30 * dt;
+        if (this.velocity.y < -55) this.velocity.y = -55;
+        if (input.jump && this.onGround) {
+          this.velocity.y = 9.2;
+          this.onGround = false;
+        }
+      }
+
+      this.onGround = false;
+      this.moveAxis('x', this.velocity.x * dt);
+      this.moveAxis('z', this.velocity.z * dt);
+      this.moveAxis('y', this.velocity.y * dt);
+    }
 
     // Keep inside world bounds
     this.position.x = Math.max(0.35, Math.min(47.65, this.position.x));
     this.position.z = Math.max(0.35, Math.min(47.65, this.position.z));
-    if (this.position.y < -20) {
+    if (!this.godMode && this.position.y < -20) {
       this.takeDamage(this.maxHp);
     }
 

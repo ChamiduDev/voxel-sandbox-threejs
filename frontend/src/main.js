@@ -9,6 +9,8 @@ import { MobManager } from './entities/MobManager.js';
 import { HUD } from './ui/HUD.js';
 import { CraftingUI } from './ui/CraftingUI.js';
 import { ITEM_TORCH } from './items/Items.js';
+import { GameClient } from './network/GameClient.js';
+import { AuthAndMapUI } from './network/AuthAndMapUI.js';
 
 /* ------------------------------------------------------------------ */
 /*  Renderer / Scene / Camera                                         */
@@ -62,6 +64,9 @@ const hudCraftBtn = document.getElementById('hud-craft-btn');
 const hudSaveBtn = document.getElementById('hud-save-btn');
 const freezeTimeBtn = document.getElementById('freeze-time-btn');
 const freezeWeatherBtn = document.getElementById('freeze-weather-btn');
+const godModeBtn = document.getElementById('god-mode-btn');
+const uploadMapBtn = document.getElementById('upload-map-btn');
+const mpAuthRoot = document.getElementById('mp-auth-root');
 
 let isResetting = false;
 let autoSaveTimer = 15;
@@ -225,7 +230,8 @@ const input = {
   left: false,
   right: false,
   jump: false,
-  sprint: false
+  sprint: false,
+  descend: false
 };
 
 function clearMoveInput() {
@@ -235,6 +241,7 @@ function clearMoveInput() {
   input.right = false;
   input.jump = false;
   input.sprint = false;
+  input.descend = false;
 }
 
 playBtn.addEventListener('click', (e) => {
@@ -270,6 +277,41 @@ freezeTimeBtn.addEventListener('click', (e) => {
 freezeWeatherBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   toggleWeatherFreeze();
+});
+
+function toggleGodMode() {
+  const enabled = player.toggleGodMode();
+  godModeBtn.textContent = `[F9] God: ${enabled ? 'ON' : 'OFF'}`;
+  godModeBtn.classList.toggle('frozen', enabled);
+  hud.showToast(enabled ? 'God Mode ON (Fly + Invulnerable)' : 'God Mode OFF', 1.6);
+}
+
+godModeBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleGodMode();
+});
+
+const gameClient = new GameClient({ scene, world, player, environment, hud });
+new AuthAndMapUI({
+  container: mpAuthRoot,
+  gameClient,
+  onEnterMap: () => {
+    requestLock();
+  }
+});
+
+uploadMapBtn.addEventListener('click', async (e) => {
+  e.stopPropagation();
+  if (!gameClient.currentMap) {
+    hud.showToast('Join or create an online map first', 1.8);
+    return;
+  }
+  try {
+    await gameClient.uploadMapToMapServer(gameClient.currentMap.id);
+    hud.showToast('Map uploaded to Map Server!', 1.8);
+  } catch (err) {
+    hud.showToast(`Upload failed: ${err.message}`, 2.2);
+  }
 });
 
 renderer.domElement.addEventListener('click', () => {
@@ -327,6 +369,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.code === 'F9') {
+    e.preventDefault();
+    toggleGodMode();
+    return;
+  }
+
   if (player.dead) {
     if (e.code === 'KeyR' || e.code === 'Space' || e.code === 'Enter') {
       handleRespawn();
@@ -355,6 +403,8 @@ window.addEventListener('keydown', (e) => {
     case 'Space': input.jump = true; e.preventDefault(); break;
     case 'ShiftLeft':
     case 'ShiftRight': input.sprint = true; break;
+    case 'ControlLeft':
+    case 'ControlRight': input.descend = true; break;
     case 'KeyQ': player.yaw += 0.12; break;
     case 'KeyE': player.yaw -= 0.12; break;
     case 'KeyF': interaction.requestEat(); break;
@@ -386,6 +436,8 @@ window.addEventListener('keyup', (e) => {
     case 'Space': input.jump = false; break;
     case 'ShiftLeft':
     case 'ShiftRight': input.sprint = false; break;
+    case 'ControlLeft':
+    case 'ControlRight': input.descend = false; break;
     default: break;
   }
 });
@@ -411,6 +463,7 @@ function animate() {
 
   player.update(dt, input);
   player.updateCamera();
+  gameClient.update(dt);
 
   interaction.update(dt);
   mobManager.update(dt);
