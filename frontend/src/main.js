@@ -262,6 +262,7 @@ const input = {
   right: false,
   jump: false,
   sprint: false,
+  ascend: false,
   descend: false
 };
 
@@ -272,6 +273,7 @@ function clearMoveInput() {
   input.right = false;
   input.jump = false;
   input.sprint = false;
+  input.ascend = false;
   input.descend = false;
 }
 
@@ -506,8 +508,8 @@ window.addEventListener('keydown', (e) => {
     case 'Space': input.jump = true; e.preventDefault(); break;
     case 'ShiftLeft':
     case 'ShiftRight': input.sprint = true; break;
-    case 'ControlLeft':
-    case 'ControlRight': input.descend = true; break;
+    case 'ArrowUp': input.ascend = true; e.preventDefault(); break;
+    case 'ArrowDown': input.descend = true; e.preventDefault(); break;
     case 'KeyQ': player.cameraYaw += 0.12; if (!player.thirdPerson) player.yaw = player.cameraYaw; break;
     case 'KeyE': player.cameraYaw -= 0.12; if (!player.thirdPerson) player.yaw = player.cameraYaw; break;
     case 'KeyF': interaction.requestEat(); break;
@@ -550,8 +552,8 @@ window.addEventListener('keyup', (e) => {
     case 'Space': input.jump = false; break;
     case 'ShiftLeft':
     case 'ShiftRight': input.sprint = false; break;
-    case 'ControlLeft':
-    case 'ControlRight': input.descend = false; break;
+    case 'ArrowUp': input.ascend = false; break;
+    case 'ArrowDown': input.descend = false; break;
     default: break;
   }
 });

@@ -344,7 +344,7 @@ export class Player {
     if (this.godMode) {
       const flySpeed = input.sprint ? 16 : 10.5;
       let vy = 0;
-      if (input.jump) vy += flySpeed;
+      if (input.ascend) vy += flySpeed;
       if (input.descend) vy -= flySpeed;
 
       this.velocity.set(mx * flySpeed, vy, mz * flySpeed);
