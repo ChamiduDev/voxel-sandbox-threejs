@@ -1,0 +1,12 @@
+{
+  "name": "voxel-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./world/TerrainGenerator": "./src/world/TerrainGenerator.js",
+    "./entities/EntityRegistry": "./src/entities/EntityRegistry.js",
+    "./spatial/Quadtree": "./src/spatial/Quadtree.js",
+    "./spatial/Pathfinder": "./src/spatial/Pathfinder.js"
+  }
+}
