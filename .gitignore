@@ -11,8 +11,8 @@ dist-ssr/
 .env.*.local
 !.env.example
 
-# Runtime map data
-backend/data/maps/*.json
+# Runtime map & sound data
+backend/data/
 
 # Logs
 logs/
