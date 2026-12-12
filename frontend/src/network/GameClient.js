@@ -1152,9 +1152,15 @@ export class GameClient {
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    });
     const sprite = new THREE.Sprite(mat);
     sprite.scale.set(1.8, 0.45, 1);
+    sprite.renderOrder = 999;
     return sprite;
   }
 
@@ -1234,6 +1240,33 @@ export class GameClient {
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
       while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
       rp.mesh.rotation.y += yawDiff * blend;
+
+      const nameSprite = rp.parts?.nameSprite;
+      if (nameSprite) {
+        const dx = rp.mesh.position.x - this.player.position.x;
+        const dy = rp.mesh.position.y - this.player.position.y;
+        const dz = rp.mesh.position.z - this.player.position.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        const ALWAYS_VISIBLE_DIST = 48;
+        const MAX_LABEL_DIST = 96;
+        if (distSq <= ALWAYS_VISIBLE_DIST * ALWAYS_VISIBLE_DIST) {
+          nameSprite.visible = true;
+          nameSprite.material.depthTest = false;
+          nameSprite.renderOrder = 999;
+          nameSprite.material.opacity = 1;
+        } else if (distSq <= MAX_LABEL_DIST * MAX_LABEL_DIST) {
+          nameSprite.visible = true;
+          nameSprite.material.depthTest = true;
+          nameSprite.renderOrder = 0;
+          const dist = Math.sqrt(distSq);
+          nameSprite.material.opacity = Math.max(
+            0.25,
+            1 - (dist - ALWAYS_VISIBLE_DIST) / (MAX_LABEL_DIST - ALWAYS_VISIBLE_DIST)
+          );
+        } else {
+          nameSprite.visible = false;
+        }
+      }
 
       const horizSpeed = Math.hypot(rp.velocity.x, rp.velocity.z);
       if (horizSpeed > 0.35) {

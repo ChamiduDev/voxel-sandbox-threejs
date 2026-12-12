@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VoxelLumen } from './VoxelLumen.js';
 
 const WEATHER_SEQUENCE = ['clear', 'cloudy', 'rain', 'thunder'];
 const WEATHER_LABEL = {
@@ -37,6 +38,9 @@ export class DayNightWeather {
     scene.add(this.sunLight);
     this.sunLight.target.position.set(0, 0, 0);
     scene.add(this.sunLight.target);
+
+    this.lumen = new VoxelLumen(world);
+    this._lightDir = new THREE.Vector3();
 
     this.flashLight = new THREE.DirectionalLight(0xffffff, 0);
     this.flashLight.position.set(30, 80, 20);
@@ -241,11 +245,22 @@ export class DayNightWeather {
       this._tmp.lerp(stormColor, Math.min(1, storm * 0.9));
     }
 
-    /* ---- Shelter / Underground check ---- */
+    /* ---- Shelter check (used only for rain/lightning particles, not global lighting) ---- */
     this.sheltered = this.world.isShelteredOrUnderground(playerPos.x, playerPos.y, playerPos.z);
     const shelterTarget = this.sheltered ? 1 : 0;
     this.shelterFactor += (shelterTarget - this.shelterFactor) * Math.min(1, dt * 4.5);
     const sf = this.shelterFactor;
+
+    /* ---- Real-time Lumen Voxel Ray-Traced GI (Level 1 Sky + Level 2 Bounce Cycle) ---- */
+    if (isDay) {
+      this._lightDir.copy(this.sunDir).normalize();
+    } else {
+      this._lightDir.copy(this.sunDir).negate().normalize();
+    }
+    this.lumen.update(dt, playerPos, this._lightDir);
+    const skyOpen = this.lumen.skyOpenness;
+    const bounce = this.lumen.bounceEnergy;
+    const deepCaveFactor = Math.max(0, 1 - skyOpen * 3.8);
 
     /* ---- Lightning ---- */
     if (this.weather === 'thunder' && this.flashTimer <= 0) {
@@ -258,23 +273,35 @@ export class DayNightWeather {
       this.flashTimer -= dt;
       flash = Math.max(0, this.flashTimer / this.flashDuration);
     }
-    const outdoorFlash = flash * (1 - sf);
+    const outdoorFlash = flash * skyOpen;
 
     this._tmp2.copy(this._tmp).lerp(this._cWhite, outdoorFlash * 0.85);
-    if (sf > 0.005) {
-      this._tmp2.lerp(this._cCaveSky, sf * 0.88);
-    }
     this.skyColor.copy(this._tmp2);
     this.scene.background = this.skyColor;
     this.scene.fog.color.copy(this.skyColor);
+    if (deepCaveFactor > 0.01) {
+      this.scene.fog.color.lerp(this._cCaveSky, deepCaveFactor * 0.85);
+    }
 
-    /* ---- Lights ---- */
+    /* ---- Lights (real-time shadow map + ray-traced Lumen GI) ---- */
     const dayFactor = Math.max(0, Math.sin(ang));
     const nightFactor = Math.max(0, -Math.sin(ang));
 
+    // Snap shadow target to 0.25-block grid to prevent shadow edge shimmer
+    const snap = 0.25;
+    const tx = Math.round(playerPos.x / snap) * snap;
+    const ty = Math.round(playerPos.y / snap) * snap;
+    const tz = Math.round(playerPos.z / snap) * snap;
+    this.sunLight.target.position.set(tx, ty, tz);
+    this.sunLight.target.updateMatrixWorld();
+
     let sunIntensity;
     if (isDay) {
-      this.sunLight.position.copy(this.sunDir).multiplyScalar(120);
+      this.sunLight.position.set(
+        tx + this._lightDir.x * 120,
+        ty + this._lightDir.y * 120,
+        tz + this._lightDir.z * 120
+      );
       this.sunLight.color.setRGB(
         1.0,
         0.94 - (1 - dayFactor) * 0.22,
@@ -282,18 +309,24 @@ export class DayNightWeather {
       );
       sunIntensity = (0.18 + dayFactor * 1.05) * (1 - storm * 0.62);
     } else {
-      this.sunLight.position.copy(this.sunDir).multiplyScalar(-120);
+      this.sunLight.position.set(
+        tx + this._lightDir.x * 120,
+        ty + this._lightDir.y * 120,
+        tz + this._lightDir.z * 120
+      );
       this.sunLight.color.setHex(0x8fa8de);
       sunIntensity = (0.10 + nightFactor * 0.16) * (1 - storm * 0.5);
     }
-    // Suppress outdoor sun/moon light when underground or under a roof
-    this.sunLight.intensity = sunIntensity * (1 - sf * 0.94);
+    // Scale direct sun/moon smoothly by 3D ray-traced sky openness (no dimming under small overhangs)
+    const directVis = THREE.MathUtils.smoothstep(skyOpen, 0.04, 0.55);
+    this.sunLight.intensity = sunIntensity * (0.06 + directVis * 0.94);
 
     const outdoorHemi = (0.22 + dayFactor * 0.55) * (1 - storm * 0.42);
-    const caveHemi = 0.085;
-    this.hemi.intensity = THREE.MathUtils.lerp(outdoorHemi, caveHemi, sf);
+    const caveHemi = 0.07;
+    const ambientVis = Math.min(1, skyOpen * 1.18 + bounce * 0.32);
+    this.hemi.intensity = THREE.MathUtils.lerp(caveHemi, outdoorHemi, ambientVis);
     this.hemi.color.copy(this.skyColor);
-    this.hemi.groundColor.copy(this._cOutdoorGround).lerp(this._cCaveGround, sf);
+    this.hemi.groundColor.copy(this._cCaveGround).lerp(this._cOutdoorGround, ambientVis);
 
     this.flashLight.intensity = outdoorFlash * 6;
     this.flashLight.color.setHex(0xe8f0ff);
@@ -301,7 +334,7 @@ export class DayNightWeather {
     /* ---- Exponential height fog (hides chunk loading edges at ~144 blocks while staying crisp nearby) ---- */
     const heightAttenuation = Math.max(0.72, 1 - Math.max(0, playerPos.y - 24) * 0.005);
     const outdoorDensity = (0.022 + storm * 0.009) * heightAttenuation;
-    this.scene.fog.density = THREE.MathUtils.lerp(outdoorDensity, 0.048, sf);
+    this.scene.fog.density = THREE.MathUtils.lerp(outdoorDensity, 0.044, deepCaveFactor);
 
     /* ---- Rain (hidden when sheltered or underground) ---- */
     this.updateRain(dt, playerPos, outdoorFlash);
