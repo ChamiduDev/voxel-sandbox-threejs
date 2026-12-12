@@ -971,6 +971,14 @@ export class MobManager {
     const seen = new Set();
 
     for (const se of serverEntities) {
+      if (this.world.streamingMode) {
+        const cx = Math.floor(se.x / 16);
+        const cy = Math.floor((typeof se.y === 'number' ? se.y : 20) / 16);
+        const cz = Math.floor(se.z / 16);
+        if (!this.world.hasStreamingChunk(cx, cy, cz)) {
+          continue;
+        }
+      }
       seen.add(se.id);
       let m = this.remoteEntityMap.get(se.id);
       // Trust backend 3D authoritative Y (never snap to treetop getSurfaceHeight)

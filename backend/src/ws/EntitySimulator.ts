@@ -375,23 +375,24 @@ export class EntitySimulator {
 
   private stepFlyPhysics(e: SimEntity, dt: number, isNight: boolean, isRaining: boolean): void {
     const groundY = this.terrain.getWalkableGroundY(e.x, e.z, e.homeY, 2) ?? WATER_LEVEL + 2;
-    e.homeY = groundY;
+    const baseAlt = Math.max(groundY, WATER_LEVEL + 1);
+    e.homeY = baseAlt;
 
     if (isNight || isRaining) {
       e.state = 'perch';
       e.vx *= 0.85;
       e.vz *= 0.85;
-      const perchY = groundY + 0.1;
+      const perchY = baseAlt + 0.1;
       e.vy = (perchY - e.y) * 2.5;
     } else {
       e.state = 'fly';
-      const targetFlyY = Math.min(MAX_Y - 3, groundY + 5.5 + Math.sin(e.stateTimer * 1.5) * 2.0);
+      const targetFlyY = Math.min(MAX_Y - 3, baseAlt + 5.5 + Math.sin(e.stateTimer * 1.5) * 2.0);
       e.vy = (targetFlyY - e.y) * 2.0;
     }
 
     const nx = e.x + e.vx * dt;
     const nz = e.z + e.vz * dt;
-    const ny = Math.max(groundY, Math.min(MAX_Y - 2, e.y + e.vy * dt));
+    const ny = Math.max(baseAlt, Math.min(MAX_Y - 2, e.y + e.vy * dt));
     if (!this.collidesAt(nx, ny, nz, 0.4, 0.4)) {
       e.x = nx;
       e.y = ny;

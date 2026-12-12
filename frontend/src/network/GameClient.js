@@ -370,7 +370,7 @@ export class GameClient {
       this.player.setSpawn(initial.spawn.x, initial.spawn.y, initial.spawn.z);
     }
     this.connectWs(map.id);
-    void this.fetchChunksAround(map.id, startCx, startCy, startCz, 5, 4);
+    void this.fetchChunksAround(map.id, startCx, startCy, startCz, 6, 5);
   }
 
   connectWs(mapId) {
@@ -698,8 +698,8 @@ export class GameClient {
     this.lastStreamCx = cx;
     this.lastStreamCy = cy;
     this.lastStreamCz = cz;
-    void this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 5, 4).then((data) => {
-      if (data) this.world.unloadFarChunks(cx, cy, cz, 6, 5);
+    void this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 6, 5).then((data) => {
+      if (data) this.world.unloadFarChunks(cx, cy, cz, 7, 6);
     });
   }
 
@@ -923,8 +923,8 @@ export class GameClient {
         this.lastStreamCx = cx;
         this.lastStreamCy = cy;
         this.lastStreamCz = cz;
-        void this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 5, 4).then(() => {
-          this.world.unloadFarChunks(cx, cy, cz, 6, 5);
+        void this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 6, 5).then(() => {
+          this.world.unloadFarChunks(cx, cy, cz, 7, 6);
         });
       }
     }

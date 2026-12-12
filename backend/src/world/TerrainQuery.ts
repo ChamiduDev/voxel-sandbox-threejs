@@ -148,14 +148,14 @@ export function getTerrainHeight(seed: number, x: number, z: number): number {
   let h = Math.round(14 + base * 12 + detail * 10);
 
   if (biome === 'mountains') {
-    const peakNoise = fbm2(x * 0.008 + 5.1, z * 0.008 - 3.7, 911 + s, 4);
-    const spire = Math.pow(Math.max(0, peakNoise - 0.35) / 0.65, 1.85);
-    h = Math.round(35 + spire * 1450 + base * 28);
+    const peakNoise = fbm2(x * 0.0035 + 5.1, z * 0.0035 - 3.7, 911 + s, 3);
+    const spire = Math.pow(Math.max(0, peakNoise - 0.38) / 0.62, 1.45);
+    h = Math.round(28 + spire * 125 + base * 16);
   } else if (biome === 'canyon') {
-    const gorgeNoise = fbm2(x * 0.011 - 12.4, z * 0.011 + 8.8, 977 + s, 4);
-    const depthFactor = Math.pow(Math.max(0, 0.62 - gorgeNoise) / 0.62, 1.6);
-    const terraced = Math.round((depthFactor * 1250) / 16) * 16;
-    h = Math.round(24 - terraced + base * 8);
+    const gorgeNoise = fbm2(x * 0.006 - 12.4, z * 0.006 + 8.8, 977 + s, 3);
+    const depthFactor = Math.pow(Math.max(0, 0.62 - gorgeNoise) / 0.62, 1.4);
+    const terraced = Math.round((depthFactor * 140) / 8) * 8;
+    h = Math.round(22 - terraced + base * 6);
   } else if (biome === 'lake') {
     h = Math.round(6 + base * 8);
   } else if (biome === 'desert') {
@@ -247,13 +247,18 @@ function generateCubicChunkData(seed: number, cx: number, cy: number, cz: number
             else if (r < 0.025 && wy < 0) type = GOLD_ORE;
           }
 
-          if (wy > MIN_Y + 12 && wy < h - 2 && type !== AIR) {
-            const cave = fbm3(wx * 0.065, wy * 0.085, wz * 0.065, 31 + s, 2);
-            const tunnel = Math.abs(fbm3(wx * 0.028, wy * 0.035, wz * 0.028, 613 + s, 2) - 0.5);
-            if (cave > 0.64 || tunnel < 0.032) type = AIR;
+          if (wy > MIN_Y + 12 && wy < h - 12 && !(h <= WATER_LEVEL + 4 && wy >= WATER_LEVEL - 8) && type !== AIR) {
+            const cave = fbm3(wx * 0.055, wy * 0.075, wz * 0.055, 31 + s, 2);
+            const tunnel = Math.abs(fbm3(wx * 0.024, wy * 0.030, wz * 0.024, 613 + s, 2) - 0.5);
+            if (cave > 0.71 || tunnel < 0.016) type = AIR;
           }
         } else if (wy <= WATER_LEVEL && biome !== 'canyon' && biome !== 'desert' && biome !== 'mountains') {
-          type = WATER;
+          const nearCanyon =
+            getBiomeAt(s, wx + 6, wz) === 'canyon' ||
+            getBiomeAt(s, wx - 6, wz) === 'canyon' ||
+            getBiomeAt(s, wx, wz + 6) === 'canyon' ||
+            getBiomeAt(s, wx, wz - 6) === 'canyon';
+          if (!nearCanyon) type = WATER;
         } else if (biome === 'canyon' && wy > h && wy <= h + 18) {
           const bridge = fbm3(wx * 0.035, wy * 0.08, wz * 0.035, 881 + s, 2);
           if (bridge > 0.72 && wy > h + 7 && wy < h + 13) type = TERRACOTTA;
