@@ -13,6 +13,43 @@ export class ResourceManager {
     this.ambientStarted = false;
     this.onProgress = null;
     this.synced = false;
+    this.volumes = this._loadLocalVolumes();
+  }
+
+  _loadLocalVolumes() {
+    try {
+      const raw = localStorage.getItem('voxel_player_settings');
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          masterVolume: typeof p.masterVolume === 'number' ? Math.max(0, Math.min(1, p.masterVolume)) : 1,
+          sfxVolume: typeof p.sfxVolume === 'number' ? Math.max(0, Math.min(1, p.sfxVolume)) : 1,
+          musicVolume: typeof p.musicVolume === 'number' ? Math.max(0, Math.min(1, p.musicVolume)) : 1,
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { masterVolume: 1, sfxVolume: 1, musicVolume: 1 };
+  }
+
+  getVolumes() {
+    return { ...this.volumes };
+  }
+
+  setVolumes(next) {
+    if (!next || typeof next !== 'object') return;
+    const clamp01 = (v, fb) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fb);
+    this.volumes = {
+      masterVolume: clamp01(next.masterVolume, this.volumes.masterVolume),
+      sfxVolume: clamp01(next.sfxVolume, this.volumes.sfxVolume),
+      musicVolume: clamp01(next.musicVolume, this.volumes.musicVolume),
+    };
+    try {
+      localStorage.setItem('voxel_player_settings', JSON.stringify(this.volumes));
+    } catch {
+      // ignore storage errors
+    }
   }
 
   async initWasm() {
@@ -227,7 +264,7 @@ export class ResourceManager {
     const src = this.audioCtx.createBufferSource();
     src.buffer = decoded;
     const gain = this.audioCtx.createGain();
-    gain.gain.value = volume;
+    gain.gain.value = volume * this.volumes.masterVolume * this.volumes.sfxVolume;
     src.connect(gain);
     gain.connect(this.audioCtx.destination);
     src.start(0);
@@ -255,7 +292,7 @@ export class ResourceManager {
     }
 
     const gain = this.audioCtx.createGain();
-    gain.gain.value = volume;
+    gain.gain.value = volume * this.volumes.masterVolume * this.volumes.sfxVolume;
 
     src.connect(panner);
     panner.connect(gain);
@@ -297,11 +334,13 @@ export class ResourceManager {
       return;
     }
 
+    const sfxScale = this.volumes.masterVolume * this.volumes.sfxVolume;
+    const musicScale = this.volumes.masterVolume * this.volumes.musicVolume;
     const targets = {
-      birds: isNight ? 0.0 : 0.24,
-      jungle: isNight ? 0.14 : 0.22,
-      music_day: isNight ? 0.0 : 0.18,
-      music_night: isNight ? 0.20 : 0.0,
+      birds: (isNight ? 0.0 : 0.24) * sfxScale,
+      jungle: (isNight ? 0.14 : 0.22) * sfxScale,
+      music_day: (isNight ? 0.0 : 0.18) * musicScale,
+      music_night: (isNight ? 0.20 : 0.0) * musicScale,
     };
 
     const rate = Math.min(1, dt * 0.8);
@@ -309,5 +348,19 @@ export class ResourceManager {
       const target = targets[id] ?? 0;
       node.gain.gain.value += (target - node.gain.gain.value) * rate;
     }
+  }
+
+  stopAmbience() {
+    for (const node of this.ambientLoops.values()) {
+      try {
+        node.src.stop();
+        node.src.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // ignore already stopped
+      }
+    }
+    this.ambientLoops.clear();
+    this.ambientStarted = false;
   }
 }

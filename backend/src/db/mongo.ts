@@ -1,6 +1,6 @@
 import { Collection, Db, MongoClient } from 'mongodb';
 import { config } from '../config.js';
-import { CharacterConfig } from '../types.js';
+import { CharacterConfig, EnvironmentState, PlayerSettings } from '../types.js';
 
 export type PlayerRole = 'owner' | 'admin' | 'general';
 
@@ -17,6 +17,20 @@ export interface PlayerSavedState {
   savedAt?: number;
 }
 
+export interface WorldDoc {
+  id: string;
+  seed: number;
+  paused?: boolean;
+  bounds?: { minCx: number; maxCx: number; minCz: number; maxCz: number };
+  expandedChunks?: number;
+  modifiedChunks: Array<[string, Array<[number, number]>]>;
+  berryTimers: Array<[string, number]>;
+  torches: Array<{ x: number; y: number; z: number; nx?: number; ny?: number; nz?: number }>;
+  doorOwners: Array<[string, string]>;
+  environment: EnvironmentState;
+  updatedAt: Date;
+}
+
 export interface PlayerDoc {
   id: string;
   username: string;
@@ -25,6 +39,7 @@ export interface PlayerDoc {
   role: PlayerRole;
   displayName: string | null;
   characterConfig: CharacterConfig | null;
+  settings?: PlayerSettings | null;
   savedState?: PlayerSavedState | null;
   profileCompleted: boolean;
   createdAt: Date;
@@ -56,7 +71,12 @@ export async function initDatabase(): Promise<void> {
       { googleSub: 1 },
       { unique: true, partialFilterExpression: { googleSub: { $type: 'string' } } }
     );
+    await worldsCol().createIndex({ id: 1 }, { unique: true });
   }
+}
+
+export function isDatabaseConnected(): boolean {
+  return db !== null;
 }
 
 export function getDb(): Db {
@@ -68,6 +88,10 @@ export function getDb(): Db {
 
 export function playersCol(): Collection<PlayerDoc> {
   return getDb().collection<PlayerDoc>('players');
+}
+
+export function worldsCol(): Collection<WorldDoc> {
+  return getDb().collection<WorldDoc>('worlds');
 }
 
 export async function closeDatabase(): Promise<void> {

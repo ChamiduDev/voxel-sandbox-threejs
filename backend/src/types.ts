@@ -6,6 +6,12 @@ export interface CharacterConfig {
   bodyScale: number;
 }
 
+export interface PlayerSettings {
+  masterVolume: number;
+  sfxVolume: number;
+  musicVolume: number;
+}
+
 export interface PlayerRecord {
   id: string;
   google_sub: string | null;
@@ -71,8 +77,21 @@ export interface LivePlayerState {
   swinging: boolean;
   eating: boolean;
   godMode: boolean;
+  dead?: boolean;
   seq: number;
   updatedAt: number;
+}
+
+export interface DeadPlayerCorpse {
+  id: string;
+  playerId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  characterConfig: CharacterConfig | null;
+  createdAt: number;
+  expiresAt: number;
 }
 
 export type EntityAnimState =

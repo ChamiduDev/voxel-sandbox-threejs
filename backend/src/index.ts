@@ -3,14 +3,12 @@ import cors from 'cors';
 import http from 'http';
 import { config } from './config.js';
 import { closeDatabase, initDatabase } from './db/mongo.js';
-import { ensureMapsDir } from './utils/mapStorage.js';
 import authRoutes from './routes/auth.js';
 import { createPlayerRouter } from './routes/player.js';
 import { createAdminRouter } from './routes/admin.js';
 import { GameServer } from './ws/GameServer.js';
 
 async function bootstrap(): Promise<void> {
-  await ensureMapsDir();
   await initDatabase();
 
   const app = express();
@@ -41,9 +39,15 @@ async function bootstrap(): Promise<void> {
     console.log(`[backend] Single world "${config.serverMapId}" streaming at ws://localhost:${config.port}/ws`);
   });
 
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(0), 1500);
+    forceTimer.unref();
     await gameServer.shutdown();
     await closeDatabase();
+    server.closeAllConnections?.();
     server.close(() => process.exit(0));
   };
 

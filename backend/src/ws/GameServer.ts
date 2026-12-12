@@ -62,7 +62,11 @@ export class GameServer {
       });
 
       ws.on('close', () => {
-        this.room.removeClient(auth.playerId);
+        this.room.removeClient(auth.playerId, ws);
+      });
+
+      ws.on('error', () => {
+        this.room.removeClient(auth.playerId, ws);
       });
     } catch (err) {
       console.error('WebSocket connection error:', err);
@@ -71,7 +75,7 @@ export class GameServer {
   }
 
   async shutdown(): Promise<void> {
-    await this.room.destroy();
     this.wss.close();
+    await this.room.destroy();
   }
 }

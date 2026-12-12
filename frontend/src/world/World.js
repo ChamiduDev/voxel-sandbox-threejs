@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TILES, ATLAS_GRID, createBlockAtlas, mulberry32 } from './Textures.js';
+import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                         */
@@ -265,6 +266,39 @@ export class World {
       this.buildChunkMesh(chunk);
     } else {
       this.dirtyChunks.add(key);
+    }
+  }
+
+  /**
+   * Generates missing cubic chunks locally on the client from `this.seed`
+   * and overlays sparse modified voxels streamed from the backend.
+   */
+  generateStreamingChunksAround(centerCx, centerCy, centerCz, radius = 6, yRadius = 5, deltas = []) {
+    if (!this.streamingMode) return;
+    const minCy = Math.floor(MIN_Y / CHUNK_SIZE);
+    const maxCy = Math.floor((MAX_Y - 1) / CHUNK_SIZE);
+
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = centerCx + dx;
+        const cz = centerCz + dz;
+        for (let dy = -yRadius; dy <= yRadius; dy++) {
+          const cy = centerCy + dy;
+          if (cy < minCy || cy > maxCy) continue;
+          const key = `${cx},${cy},${cz}`;
+          if (this.streamingChunks.has(key)) continue;
+          const data = generateCubicChunk(this.seed, cx, cy, cz);
+          this.setCubicChunkData(cx, cy, cz, data, false);
+        }
+      }
+    }
+
+    if (Array.isArray(deltas) && deltas.length > 0) {
+      for (const entry of deltas) {
+        if (!Array.isArray(entry) || entry.length < 4) continue;
+        const [bx, by, bz, type] = entry;
+        this.setBlock(bx, by, bz, type, false);
+      }
     }
   }
 

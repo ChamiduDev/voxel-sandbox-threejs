@@ -1,22 +1,22 @@
-import fs from 'fs/promises';
-import path from 'path';
 import { WebSocket } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
-import { playersCol, PlayerSavedState } from '../db/mongo.js';
+import { Quadtree } from '../../../engine/src/spatial/Quadtree.js';
+import { getSurfaceHeight } from '../../../engine/src/world/TerrainGenerator.js';
+import { isDatabaseConnected, playersCol, PlayerSavedState, WorldDoc, worldsCol } from '../db/mongo.js';
 import {
   BlockChange,
   CharacterConfig,
+  DeadPlayerCorpse,
   EnvironmentState,
   LiveDropState,
   LiveEntityState,
   LivePlayerState,
-  MapJsonState,
   TorchChange,
 } from '../types.js';
-import { createDefaultMapState, getMapFilePath, getMapsDir, readMapFile, writeMapFile } from '../utils/mapStorage.js';
+import { SparseBlockStore } from '../world/SparseBlockStore.js';
 import { BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, CHUNK_SIZE, MAX_Y, MIN_Y, TerrainQuery } from '../world/TerrainQuery.js';
 import { EntitySimulator, SimEntity } from './EntitySimulator.js';
-import { filterTickForPlayer, isWithinRadius } from './interest.js';
+import { isWithinRadius } from './interest.js';
 
 interface ClientConnection {
   ws: WebSocket;
@@ -24,6 +24,7 @@ interface ClientConnection {
   player: LivePlayerState;
   lastInventory?: unknown;
   thirdPerson?: boolean;
+  knownEntities: Map<string, string>;
 }
 
 const DAY_PHASE_SECONDS = 48 * 60; // 48 minutes actual daytime (time 0.25..0.75)
@@ -34,15 +35,18 @@ export class MapRoom {
   private readonly interestRadius: number;
   private readonly tickRateHz: number;
 
+  private static readonly CORPSE_TTL_MS = 5000;
+
   private clients = new Map<string, ClientConnection>();
   private entities = new Map<string, SimEntity>();
   private drops = new Map<string, LiveDropState>();
+  private corpses = new Map<string, DeadPlayerCorpse>();
   private removedDropIds: string[] = [];
   private pendingBlockChanges: BlockChange[] = [];
   private pendingTorchChanges: TorchChange[] = [];
 
-  private mapState: MapJsonState | null = null;
-  private blockMap = new Map<string, number>();
+  private seed = 1337;
+  private blockStore = new SparseBlockStore();
   private berryTimers = new Map<string, number>();
   private torchMap = new Map<string, { x: number; y: number; z: number; nx: number; ny: number; nz: number }>();
   private doorOwners = new Map<string, string>();
@@ -50,6 +54,8 @@ export class MapRoom {
   private expandedChunks = 0;
   private terrain!: TerrainQuery;
   private simulator!: EntitySimulator;
+  private entityInterestTree = new Quadtree<SimEntity>(4096, 4096, 8192, 12, 7);
+  private queryEntityBuf: SimEntity[] = [];
   private environment: EnvironmentState = {
     time: 0.28,
     weather: 'clear',
@@ -71,44 +77,51 @@ export class MapRoom {
   }
 
   async init(): Promise<void> {
-    try {
-      this.mapState = await readMapFile(this.mapId);
-    } catch {
-      this.mapState = createDefaultMapState();
-      await writeMapFile(this.mapId, this.mapState);
+    const col = worldsCol();
+    const existing = await col.findOne({ id: this.mapId });
+    let doc: WorldDoc;
+    if (!existing) {
+      doc = {
+        id: this.mapId,
+        seed: Math.floor(Math.random() * 2147483000) + 1,
+        paused: false,
+        bounds: { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 },
+        expandedChunks: 0,
+        modifiedChunks: [],
+        berryTimers: [],
+        torches: [],
+        doorOwners: [],
+        environment: { time: 0.28, weather: 'clear', timeFrozen: false, weatherFrozen: false },
+        updatedAt: new Date(),
+      };
+      await col.insertOne(doc);
+    } else {
+      doc = existing;
     }
 
-    this.paused = Boolean(this.mapState.paused);
-
-    this.blockMap.clear();
-    for (const [x, y, z, type] of this.mapState.world.blocks) {
-      this.blockMap.set(`${x},${y},${z}`, type);
-    }
+    this.seed = doc.seed | 0;
+    this.paused = Boolean(doc.paused);
+    this.blockStore.load(doc.modifiedChunks);
 
     this.berryTimers.clear();
-    if (Array.isArray(this.mapState.world.berryTimers)) {
-      for (const [key, secs] of this.mapState.world.berryTimers) {
+    if (Array.isArray(doc.berryTimers)) {
+      for (const [key, secs] of doc.berryTimers) {
         if (typeof key === 'string' && typeof secs === 'number') {
           this.berryTimers.set(key, secs);
         }
       }
     }
 
-    this.bounds = this.mapState.world.bounds
-      ? { ...this.mapState.world.bounds }
-      : { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
-    this.expandedChunks = Number(this.mapState.world.expandedChunks || 0);
+    this.bounds = doc.bounds ? { ...doc.bounds } : { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
+    this.expandedChunks = Number(doc.expandedChunks || 0);
 
-    this.terrain = new TerrainQuery(this.mapState.world.seed, this.blockMap);
+    this.terrain = new TerrainQuery(this.seed, this.blockStore);
     this.simulator = new EntitySimulator(this.terrain);
 
     this.torchMap.clear();
-    if (Array.isArray(this.mapState.torches)) {
-      for (const t of this.mapState.torches as Array<Record<string, number> | number[]>) {
-        if (Array.isArray(t) && t.length >= 3) {
-          const [x, y, z, nx = 0, ny = 1, nz = 0] = t;
-          this.torchMap.set(`${x},${y},${z}`, { x, y, z, nx, ny, nz });
-        } else if (t && !Array.isArray(t) && typeof t === 'object' && typeof t.x === 'number') {
+    if (Array.isArray(doc.torches)) {
+      for (const t of doc.torches) {
+        if (t && typeof t.x === 'number') {
           this.torchMap.set(`${t.x},${t.y},${t.z}`, {
             x: t.x,
             y: t.y,
@@ -122,48 +135,43 @@ export class MapRoom {
     }
 
     this.doorOwners.clear();
-    if (Array.isArray(this.mapState.doorOwners)) {
-      for (const [k, ownerId] of this.mapState.doorOwners) {
+    if (Array.isArray(doc.doorOwners)) {
+      for (const [k, ownerId] of doc.doorOwners) {
         if (typeof k === 'string' && typeof ownerId === 'string') {
           this.doorOwners.set(k, ownerId);
         }
       }
     }
 
-    if (this.mapState.environment) {
+    if (doc.environment) {
       this.environment = {
-        time: typeof this.mapState.environment.time === 'number' ? this.mapState.environment.time : 0.28,
-        weather: typeof this.mapState.environment.weather === 'string' ? this.mapState.environment.weather : 'clear',
-        timeFrozen: Boolean(this.mapState.environment.timeFrozen),
-        weatherFrozen: Boolean(this.mapState.environment.weatherFrozen),
+        time: typeof doc.environment.time === 'number' ? doc.environment.time : 0.28,
+        weather: typeof doc.environment.weather === 'string' ? doc.environment.weather : 'clear',
+        timeFrozen: Boolean(doc.environment.timeFrozen),
+        weatherFrozen: Boolean(doc.environment.weatherFrozen),
       };
     }
     this.wasNight = this.isNightTime();
-
     this.entities.clear();
-    if (Array.isArray(this.mapState.entities) && this.mapState.entities.length > 0) {
-      for (const e of this.mapState.entities) {
-        this.entities.set(e.id, {
-          ...e,
-          wanderTimer: 1 + Math.random() * 3,
-          targetYaw: e.yaw || 0,
-          attackCooldown: 0,
-          stateTimer: Math.random() * 4,
-          onGround: false,
-          inWater: false,
-          steppedThisTick: false,
-          homeY: e.y,
-        });
-      }
-    } else {
-      this.ensureWildlifeNear(4096.5, 22, 4096.5);
-    }
 
     const tickMs = Math.max(16, Math.floor(1000 / this.tickRateHz));
     this.tickTimer = setInterval(() => this.broadcastTick(), tickMs);
     this.saveTimer = setInterval(() => {
       void this.flushIfDirty();
-    }, 10_000);
+    }, 15_000);
+  }
+
+  getSeed(): number {
+    return this.seed;
+  }
+
+  getSpawnPoint(): { x: number; y: number; z: number } {
+    const sy = getSurfaceHeight(this.seed, 4096, 4096);
+    return { x: 4096.5, y: sy + 1.4, z: 4096.5 };
+  }
+
+  getWorldDeltas(cx: number, cy: number, cz: number, radius: number, yRadius: number) {
+    return this.blockStore.getDeltasInWindow(cx, cy, cz, radius, yRadius);
   }
 
   isNightTime(): boolean {
@@ -183,13 +191,14 @@ export class MapRoom {
     const widthChunks = this.bounds.maxCx - this.bounds.minCx + 1;
     const depthChunks = this.bounds.maxCz - this.bounds.minCz + 1;
     return {
-      seed: this.mapState?.world.seed ?? 0,
+      seed: this.seed,
       widthBlocks: widthChunks * CHUNK_SIZE,
       depthBlocks: depthChunks * CHUNK_SIZE,
       minY: MIN_Y,
       maxY: MAX_Y,
       bounds: { ...this.bounds },
       expandedChunks: this.expandedChunks,
+      modifiedBlocks: this.blockStore.size,
     };
   }
 
@@ -241,36 +250,24 @@ export class MapRoom {
     this.removedDropIds.length = 0;
     this.pendingBlockChanges.length = 0;
     this.pendingTorchChanges.length = 0;
-    this.blockMap.clear();
+    this.blockStore.clear();
     this.berryTimers.clear();
     this.torchMap.clear();
     this.doorOwners.clear();
 
-    // Delete map JSON & persisted chunk directory from disk
-    const mapFile = getMapFilePath(this.mapId);
-    const safeId = this.mapId.replace(/[^a-zA-Z0-9_-]/g, '');
-    const chunksDir = path.join(getMapsDir(), `${safeId}_chunks`);
-    await fs.rm(mapFile, { force: true });
-    await fs.rm(chunksDir, { recursive: true, force: true });
-
     // Clear saved player positions/inventories in MongoDB
     await playersCol().updateMany({}, { $unset: { savedState: '' }, $set: { updatedAt: new Date() } });
 
-    // Create fresh world with brand-new random seed
-    const newSeed = Math.floor(Math.random() * 2147483000) + 1;
-    this.mapState = createDefaultMapState(newSeed);
+    // Create fresh world with brand-new random seed (MongoDB-only, zero disk files)
+    this.seed = Math.floor(Math.random() * 2147483000) + 1;
     this.bounds = { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
     this.expandedChunks = 0;
-    this.mapState.world.bounds = { ...this.bounds };
-    this.mapState.world.expandedChunks = 0;
-    this.environment = { ...this.mapState.environment };
+    this.environment = { time: 0.25, weather: 'clear', timeFrozen: false, weatherFrozen: false };
     this.paused = false;
     this.wasNight = this.isNightTime();
-    await writeMapFile(this.mapId, this.mapState);
 
-    this.terrain = new TerrainQuery(newSeed, this.blockMap);
+    this.terrain = new TerrainQuery(this.seed, this.blockStore);
     this.simulator = new EntitySimulator(this.terrain);
-    this.ensureWildlifeNear(4096.5, 22, 4096.5);
     this.dirty = true;
     await this.flushIfDirty();
 
@@ -334,7 +331,8 @@ export class MapRoom {
 
   private ensureWildlifeNear(px: number, py: number, pz: number): void {
     if (!this.simulator) return;
-    if (this.simulator.ensureWildlifeNear(this.entities, px, py, pz, this.isNightTime())) {
+    const allPlayers = Array.from(this.clients.values()).map((c) => c.player);
+    if (this.simulator.ensureWildlifeNear(this.entities, px, py, pz, this.isNightTime(), allPlayers)) {
       this.dirty = true;
     }
   }
@@ -371,9 +369,9 @@ export class MapRoom {
         const next = remaining - dt;
         if (next <= 0) {
           this.berryTimers.delete(key);
-          if (this.blockMap.get(key) === BERRY_BUSH_EMPTY) {
-            const [bx, by, bz] = key.split(',').map(Number);
-            this.blockMap.set(key, BERRY_BUSH_RIPE);
+          const [bx, by, bz] = key.split(',').map(Number);
+          if (this.blockStore.get(bx, by, bz) === BERRY_BUSH_EMPTY) {
+            this.blockStore.set(bx, by, bz, BERRY_BUSH_RIPE);
             this.dirty = true;
             this.pendingBlockChanges.push({
               x: bx,
@@ -390,9 +388,10 @@ export class MapRoom {
       }
     }
 
+    const alivePlayers = players.filter((c) => !c.player.dead && c.player.hp > 0).map((c) => c.player);
     const simResult = this.simulator.simulate(
       this.entities,
-      players.map((c) => c.player),
+      alivePlayers,
       dt,
       nowNight,
       this.environment.weather
@@ -401,7 +400,7 @@ export class MapRoom {
 
     for (const dmg of simResult.playerDamages) {
       const targetConn = this.clients.get(dmg.playerId);
-      if (targetConn && targetConn.ws.readyState === WebSocket.OPEN && !targetConn.player.godMode) {
+      if (targetConn && targetConn.ws.readyState === WebSocket.OPEN && !targetConn.player.godMode && !targetConn.player.dead) {
         this.sendJson(targetConn.ws, {
           type: 'player_damage',
           amount: dmg.amount,
@@ -458,6 +457,7 @@ export class MapRoom {
       swinging: false,
       eating: false,
       godMode: false,
+      dead: false,
       seq: 0,
       updatedAt: Date.now(),
     };
@@ -468,6 +468,7 @@ export class MapRoom {
       player,
       lastInventory: savedState?.inventory,
       thirdPerson: savedState?.thirdPerson,
+      knownEntities: new Map(),
     });
 
     this.ensureWildlifeNear(player.x, player.y, player.z);
@@ -479,6 +480,7 @@ export class MapRoom {
       type: 'welcome',
       playerId,
       mapId: this.mapId,
+      seed: this.seed,
       tickRateHz: this.tickRateHz,
       interestRadius: this.interestRadius,
       environment: this.getEnvironment(),
@@ -489,8 +491,11 @@ export class MapRoom {
     });
   }
 
-  removeClient(playerId: string): number {
-    this.clients.delete(playerId);
+  removeClient(playerId: string, ws?: WebSocket): number {
+    const existing = this.clients.get(playerId);
+    if (existing && (!ws || existing.ws === ws)) {
+      this.clients.delete(playerId);
+    }
     return this.clients.size;
   }
 
@@ -507,6 +512,7 @@ export class MapRoom {
 
     if (msg.type === 'player_state') {
       const p = conn.player;
+      const wasDead = Boolean(p.dead);
       if (typeof msg.x === 'number' && Number.isFinite(msg.x)) p.x = msg.x;
       if (typeof msg.y === 'number' && Number.isFinite(msg.y)) p.y = msg.y;
       if (typeof msg.z === 'number' && Number.isFinite(msg.z)) p.z = msg.z;
@@ -523,13 +529,58 @@ export class MapRoom {
       if (typeof msg.godMode === 'boolean') {
         p.godMode = conn.role === 'owner' || conn.role === 'admin' ? msg.godMode : false;
       }
+      const isDead = typeof msg.dead === 'boolean' ? msg.dead : p.hp <= 0;
+      p.dead = isDead;
       if (typeof msg.seq === 'number') p.seq = msg.seq;
       if (msg.inventory !== undefined) conn.lastInventory = msg.inventory;
       if (typeof msg.thirdPerson === 'boolean') conn.thirdPerson = msg.thirdPerson;
       p.updatedAt = Date.now();
+      if (!wasDead && isDead) {
+        const corpseId = `corpse-${playerId}-${p.updatedAt}`;
+        this.corpses.set(corpseId, {
+          id: corpseId,
+          playerId,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          yaw: p.yaw,
+          characterConfig: p.characterConfig,
+          createdAt: p.updatedAt,
+          expiresAt: p.updatedAt + MapRoom.CORPSE_TTL_MS,
+        });
+      }
       this.expandBoundsForPlayer(p.x, p.z);
     } else if (msg.type === 'save_game') {
       void this.handleSaveGame(conn, msg.state as Record<string, unknown> | undefined);
+    } else if (msg.type === 'attack_player') {
+      const targetPlayerId = typeof msg.targetPlayerId === 'string' ? msg.targetPlayerId : '';
+      if (!targetPlayerId || targetPlayerId === playerId) return;
+      const targetConn = this.clients.get(targetPlayerId);
+      if (
+        !targetConn ||
+        targetConn.player.godMode ||
+        targetConn.player.dead ||
+        targetConn.player.hp <= 0 ||
+        targetConn.ws.readyState !== WebSocket.OPEN
+      ) {
+        return;
+      }
+      const dx = targetConn.player.x - conn.player.x;
+      const dy = targetConn.player.y - conn.player.y;
+      const dz = targetConn.player.z - conn.player.z;
+      if (dx * dx + dy * dy + dz * dz > 6 * 6) return;
+      const dmg = Math.max(1, Math.min(10, Number(msg.damage) || 3));
+      const d = Math.hypot(dx, dz) || 1;
+      const kx = typeof msg.knockbackX === 'number' && Number.isFinite(msg.knockbackX) ? msg.knockbackX : dx / d;
+      const kz = typeof msg.knockbackZ === 'number' && Number.isFinite(msg.knockbackZ) ? msg.knockbackZ : dz / d;
+      this.sendJson(targetConn.ws, {
+        type: 'player_damage',
+        amount: dmg,
+        knockbackX: kx,
+        knockbackZ: kz,
+        attackerKind: 'player',
+        attackerId: playerId,
+      });
     } else if (msg.type === 'attack_entity') {
       const entityId = typeof msg.entityId === 'string' ? msg.entityId : '';
       const dmg = Math.max(1, Math.min(20, Number(msg.damage) || 3));
@@ -565,7 +616,7 @@ export class MapRoom {
         blockType >= 0
       ) {
         const key = `${x},${y},${z}`;
-        const existingType = this.blockMap.get(key);
+        const existingType = this.blockStore.get(x, y, z);
         const isDoorExisting = existingType === 23 || existingType === 24 || existingType === 25 || existingType === 26;
         const isDoorNew = blockType === 23 || blockType === 24 || blockType === 25 || blockType === 26;
 
@@ -582,7 +633,7 @@ export class MapRoom {
           this.doorOwners.set(key, playerId);
         }
 
-        this.blockMap.set(key, blockType);
+        this.blockStore.set(x, y, z, blockType);
         if (blockType === BERRY_BUSH_EMPTY) {
           this.berryTimers.set(key, 24 + Math.random() * 14);
         } else {
@@ -654,6 +705,9 @@ export class MapRoom {
       }
       this.sendJson(conn.ws, { type: 'npc_trade_result', ok: true, npcId, offerId });
     } else if (msg.type === 'ping') {
+      if (typeof msg.ping === 'boolean' || msg.type === 'ping') {
+        conn.player.updatedAt = Date.now();
+      }
       this.sendJson(conn.ws, {
         type: 'pong',
         clientTime: typeof msg.clientTime === 'number' ? msg.clientTime : Date.now(),
@@ -704,25 +758,108 @@ export class MapRoom {
       return;
     }
 
+    const nowMs = Date.now();
+    for (const [id, c] of this.clients.entries()) {
+      if (c.ws.readyState !== WebSocket.OPEN || nowMs - c.player.updatedAt > 10_000) {
+        try {
+          c.ws.terminate();
+        } catch {
+          // ignore
+        }
+        this.clients.delete(id);
+      }
+    }
+
+    if (this.clients.size === 0) {
+      this.pendingBlockChanges.length = 0;
+      this.pendingTorchChanges.length = 0;
+      this.removedDropIds.length = 0;
+      return;
+    }
+
     // Active players present: simulate entities only within 0.5 KM (500 blocks) of each player
     this.simulateEntities(dt);
 
     const allPlayers: LivePlayerState[] = [];
+    let sumX = 0;
+    let sumZ = 0;
     for (const c of this.clients.values()) {
       allPlayers.push(c.player);
+      sumX += c.player.x;
+      sumZ += c.player.z;
+    }
+
+    // Quadtree O(log N) interest management + delta-only entity replication
+    this.entityInterestTree.clear(sumX / allPlayers.length, sumZ / allPlayers.length, 4096);
+    for (const e of this.entities.values()) {
+      this.entityInterestTree.insert(e);
     }
 
     const serverTime = Date.now();
+    for (const [cid, corpse] of this.corpses.entries()) {
+      if (corpse.expiresAt <= serverTime) {
+        this.corpses.delete(cid);
+      }
+    }
+
     for (const conn of this.clients.values()) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
 
-      const filtered = filterTickForPlayer(
-        conn.player,
-        allPlayers,
-        this.entities.values(),
-        this.pendingBlockChanges,
-        this.interestRadius
-      );
+      const nearbyPlayers: LivePlayerState[] = [];
+      for (const p of allPlayers) {
+        if (p.id === conn.player.id) continue;
+        if (p.dead || p.hp <= 0) continue;
+        if (isWithinRadius(conn.player.x, conn.player.y, conn.player.z, p.x, p.y, p.z, this.interestRadius)) {
+          nearbyPlayers.push(p);
+        }
+      }
+
+      this.queryEntityBuf.length = 0;
+      this.entityInterestTree.queryRadius(conn.player.x, conn.player.z, this.interestRadius, this.queryEntityBuf);
+      const changedEntities: LiveEntityState[] = [];
+      const seenEntityIds = new Set<string>();
+
+      for (const e of this.queryEntityBuf) {
+        seenEntityIds.add(e.id);
+        const qx = Math.round(e.x * 50) / 50;
+        const qy = Math.round(e.y * 50) / 50;
+        const qz = Math.round(e.z * 50) / 50;
+        const qyaw = Math.round(e.yaw * 100) / 100;
+        const sig = `${qx},${qy},${qz},${qyaw},${e.hp},${e.state || 'idle'}`;
+        if (conn.knownEntities.get(e.id) !== sig) {
+          conn.knownEntities.set(e.id, sig);
+          changedEntities.push({
+            id: e.id,
+            kind: e.kind,
+            x: qx,
+            y: qy,
+            z: qz,
+            yaw: qyaw,
+            vx: Math.round(e.vx * 20) / 20,
+            vy: Math.round(e.vy * 20) / 20,
+            vz: Math.round(e.vz * 20) / 20,
+            hp: e.hp,
+            maxHp: e.maxHp,
+            state: e.state,
+            variant: e.variant,
+          });
+        }
+      }
+
+      const removedEntityIds: string[] = [];
+      for (const knownId of conn.knownEntities.keys()) {
+        if (!seenEntityIds.has(knownId)) {
+          conn.knownEntities.delete(knownId);
+          removedEntityIds.push(knownId);
+        }
+      }
+
+      const blockChanges: BlockChange[] = [];
+      for (const b of this.pendingBlockChanges) {
+        if (isWithinRadius(conn.player.x, conn.player.y, conn.player.z, b.x + 0.5, b.y + 0.5, b.z + 0.5, this.interestRadius)) {
+          blockChanges.push(b);
+        }
+      }
 
       const nearbyDrops: LiveDropState[] = [];
       for (const d of this.drops.values()) {
@@ -735,16 +872,34 @@ export class MapRoom {
         isWithinRadius(conn.player.x, conn.player.y, conn.player.z, t.x + 0.5, t.y + 0.5, t.z + 0.5, this.interestRadius)
       );
 
+      const nearbyCorpses = [];
+      for (const corpse of this.corpses.values()) {
+        if (isWithinRadius(conn.player.x, conn.player.y, conn.player.z, corpse.x, corpse.y, corpse.z, this.interestRadius)) {
+          nearbyCorpses.push({
+            id: corpse.id,
+            x: corpse.x,
+            y: corpse.y,
+            z: corpse.z,
+            yaw: corpse.yaw,
+            characterConfig: corpse.characterConfig,
+            remainingMs: Math.max(0, corpse.expiresAt - serverTime),
+          });
+        }
+      }
+
       this.sendJson(conn.ws, {
         type: 'tick',
         tick: this.tickCount,
         serverTime,
         environment: this.getEnvironment(),
-        players: filtered.players,
-        entities: filtered.entities,
+        players: nearbyPlayers,
+        corpses: nearbyCorpses,
+        entityDelta: true,
+        entities: changedEntities,
+        removedEntityIds,
         drops: nearbyDrops,
         removedDropIds: this.removedDropIds,
-        blockChanges: filtered.blockChanges,
+        blockChanges,
         torchChanges: nearbyTorches,
       });
     }
@@ -771,6 +926,7 @@ export class MapRoom {
   }
 
   private async handleSaveGame(conn: ClientConnection, state?: Record<string, unknown>): Promise<void> {
+    if (!isDatabaseConnected()) return;
     try {
       const col = playersCol();
       const myState = this.buildSavedState(conn, state);
@@ -801,42 +957,32 @@ export class MapRoom {
   }
 
   async flushIfDirty(): Promise<void> {
-    if (!this.dirty || !this.mapState) return;
+    if (!this.dirty || !isDatabaseConnected()) return;
     this.dirty = false;
-
-    const blocks: Array<[number, number, number, number]> = [];
-    for (const [key, type] of this.blockMap.entries()) {
-      const [x, y, z] = key.split(',').map(Number);
-      blocks.push([x, y, z, type]);
-    }
 
     const torches = Array.from(this.torchMap.values());
     const doorOwners = Array.from(this.doorOwners.entries());
+    const berryTimers = Array.from(this.berryTimers.entries());
 
-    const entities: LiveEntityState[] = Array.from(this.entities.values()).map((e) => ({
-      id: e.id,
-      kind: e.kind,
-      x: Number(e.x.toFixed(3)),
-      y: Number(e.y.toFixed(3)),
-      z: Number(e.z.toFixed(3)),
-      yaw: Number(e.yaw.toFixed(4)),
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      hp: e.hp,
-      maxHp: e.maxHp,
-    }));
+    const worldDoc: WorldDoc = {
+      id: this.mapId,
+      seed: this.seed,
+      paused: this.paused,
+      bounds: { ...this.bounds },
+      expandedChunks: this.expandedChunks,
+      modifiedChunks: this.blockStore.serialize(),
+      berryTimers,
+      torches,
+      doorOwners,
+      environment: { ...this.environment },
+      updatedAt: new Date(),
+    };
 
-    this.mapState.savedAt = Date.now();
-    this.mapState.paused = this.paused;
-    this.mapState.world.blocks = blocks;
-    this.mapState.world.bounds = { ...this.bounds };
-    this.mapState.world.expandedChunks = this.expandedChunks;
-    this.mapState.torches = torches;
-    this.mapState.doorOwners = doorOwners;
-    this.mapState.entities = entities;
-    this.mapState.environment = { ...this.environment };
-    await writeMapFile(this.mapId, this.mapState);
+    await worldsCol().updateOne(
+      { id: this.mapId },
+      { $set: worldDoc },
+      { upsert: true }
+    );
   }
 
   async destroy(): Promise<void> {

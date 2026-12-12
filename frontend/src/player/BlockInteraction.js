@@ -153,6 +153,8 @@ export class BlockInteraction {
     this.meleeRange = 4.2;
     this.target = null;
     this.mobTarget = null;
+    this.playerTarget = null;
+    this.gameClient = null;
     this.targetKey = '';
     this.breakKey = '';
     this.leftDown = false;
@@ -273,6 +275,8 @@ export class BlockInteraction {
   reset() {
     this.target = null;
     this.mobTarget = null;
+    this.playerTarget = null;
+    this.gameClient = null;
     this.targetKey = '';
     this.leftDown = false;
     this.leftJustPressed = false;
@@ -311,13 +315,17 @@ export class BlockInteraction {
 
     this.target = this.raycast(this._origin, this._dir, this.maxDistance);
 
-    // Check mob target within melee range (only if closer than any solid block)
+    // Check mob or remote player target within melee range (only if closer than any solid block)
     const blockDist = this.target ? this.target.dist : this.meleeRange;
+    const maxMelee = Math.min(this.meleeRange, blockDist);
     this.mobTarget = this.mobManager
-      ? this.mobManager.raycastMob(this._origin, this._dir, Math.min(this.meleeRange, blockDist))
+      ? this.mobManager.raycastMob(this._origin, this._dir, maxMelee)
+      : null;
+    this.playerTarget = (!this.mobTarget && this.gameClient && this.gameClient.connected)
+      ? this.gameClient.raycastRemotePlayer(this._origin, this._dir, maxMelee)
       : null;
 
-    if (this.target && !this.mobTarget) {
+    if (this.target && !this.mobTarget && !this.playerTarget) {
       const t = this.target;
       this.targetKey = `${t.x},${t.y},${t.z}`;
       this.highlight.visible = true;
@@ -345,7 +353,7 @@ export class BlockInteraction {
     if (this.leftJustPressed) {
       this.player.swing();
       this.leftJustPressed = false;
-    } else if (this.leftDown && this.target && !this.mobTarget) {
+    } else if (this.leftDown && this.target && !this.mobTarget && !this.playerTarget) {
       if (this.player.swingTimer <= 0.04) this.player.swing();
     }
 
@@ -392,7 +400,7 @@ export class BlockInteraction {
   /*  Melee combat against Sheep & Monsters                             */
   /* ------------------------------------------------------------------ */
   handleCombat() {
-    if (!this.mobTarget) return false;
+    if (!this.mobTarget && !this.playerTarget) return false;
     if (!this.leftDown && !this.leftJustPressed) return false;
 
     if (this.attackCooldown <= 0) {
@@ -410,7 +418,13 @@ export class BlockInteraction {
         this._knock.z /= len;
       }
 
-      this.mobManager.damageMob(this.mobTarget.mob, damage, this._knock, this.particles);
+      if (this.mobTarget) {
+        this.mobManager.damageMob(this.mobTarget.mob, damage, this._knock, this.particles);
+      } else if (this.playerTarget && this.gameClient) {
+        const pos = this.playerTarget.rp.mesh.position;
+        this.gameClient.attackPlayer(this.playerTarget.playerId, damage, this._knock);
+        this.particles.spawn(pos.x, pos.y + 1.0, pos.z, 0xdc2626, 8, 0.35, 0.55, 0.5);
+      }
       this.player.swing();
       this.attackCooldown = 0.34;
     }

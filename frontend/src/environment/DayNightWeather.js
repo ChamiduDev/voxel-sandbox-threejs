@@ -58,7 +58,7 @@ export class DayNightWeather {
     /* ---------------- Sky / Fog ---------------- */
     this.skyColor = new THREE.Color(0x87c9ee);
     scene.background = this.skyColor;
-    scene.fog = new THREE.FogExp2(0x87c9ee, 0.0175);
+    scene.fog = new THREE.FogExp2(0x87c9ee, 0.022);
 
     this._cNight = new THREE.Color(0x050a18);
     this._cDusk = new THREE.Color(0xf2843c);
@@ -300,7 +300,7 @@ export class DayNightWeather {
 
     /* ---- Exponential height fog (hides chunk loading edges at ~144 blocks while staying crisp nearby) ---- */
     const heightAttenuation = Math.max(0.72, 1 - Math.max(0, playerPos.y - 24) * 0.005);
-    const outdoorDensity = (0.0175 + storm * 0.009) * heightAttenuation;
+    const outdoorDensity = (0.022 + storm * 0.009) * heightAttenuation;
     this.scene.fog.density = THREE.MathUtils.lerp(outdoorDensity, 0.048, sf);
 
     /* ---- Rain (hidden when sheltered or underground) ---- */

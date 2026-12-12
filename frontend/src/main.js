@@ -9,6 +9,7 @@ import { MobManager } from './entities/MobManager.js';
 import { HUD } from './ui/HUD.js';
 import { CraftingUI } from './ui/CraftingUI.js';
 import { NpcTradeUI } from './ui/NpcTradeUI.js';
+import { SettingsUI } from './ui/SettingsUI.js';
 import { TouchControls, isMobileDevice } from './ui/TouchControls.js';
 import { ITEM_TORCH } from './items/Items.js';
 import { GameClient } from './network/GameClient.js';
@@ -285,11 +286,17 @@ player.onDeath = () => {
   if (document.pointerLockElement) {
     document.exitPointerLock();
   }
+  if (gameClient.connected) {
+    gameClient.sendPlayerState();
+  }
 };
 
 player.onRespawn = (hp, maxHp) => {
   hud.updateHealth(hp, maxHp);
   hud.setDead(false);
+  if (gameClient.connected) {
+    gameClient.sendPlayerState();
+  }
   saveGame(false);
 };
 
@@ -387,6 +394,10 @@ function enterWorld() {
 
 const gameClient = new GameClient({ scene, world, player, environment, hud, mobManager, torchManager });
 gameClient.interaction = interaction;
+interaction.gameClient = gameClient;
+const settingsUI = new SettingsUI({ gameClient, resources: gameClient.resources, hud });
+document.getElementById('main-settings-btn')?.addEventListener('click', () => settingsUI.open());
+document.getElementById('overlay-settings-btn')?.addEventListener('click', () => settingsUI.open());
 gameClient.resources.onProgress = ({ loaded, total, currentFile, done, downloadedCount }) => {
   if (!resourceSyncWrap || !resourceSyncLabel || !resourceSyncFill) return;
   const pct = total > 0 ? Math.round((loaded / total) * 100) : 100;
@@ -446,14 +457,32 @@ offlinePlayBtn.addEventListener('click', (e) => {
   enterWorld();
 });
 
+window.addEventListener('beforeunload', () => {
+  gameClient.disconnectWs();
+});
+
 mainMenuBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   saveGame(false);
+  worldLoopStarted = false;
+  renderer.setAnimationLoop(null);
+  interaction.setLeftDown(false);
+  clearMoveInput();
+  craftingUI.close();
+  npcTradeUI.close();
+  inGameAdminUI.close();
+  touchControls.setVisible(false);
   gameClient.disconnectWs();
+  gameClient.resources.stopAmbience();
+  mobManager.reset();
+  torchManager.clearAll();
   if (document.pointerLockElement) document.exitPointerLock();
   overlay.classList.add('hidden');
   container.style.display = 'none';
   mainMenu.classList.remove('hidden');
+  if (gameClient.token) {
+    void gameClient.fetchMe().then(() => authAndMapUI.refresh());
+  }
 });
 
 renderer.domElement.addEventListener('click', () => {
@@ -656,6 +685,7 @@ let fpsAccum = 0;
 let currentFps = 60;
 
 function animate() {
+  if (!worldLoopStarted) return;
   const rawDt = clock.getDelta();
   let dt = rawDt;
   if (dt > 0.05) dt = 0.05;

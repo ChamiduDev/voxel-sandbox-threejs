@@ -14,14 +14,8 @@ import {
   createFoodTexture
 } from '../world/Textures.js';
 import { FOOD_APPLE, FOOD_RAW_MEAT, isFood } from '../items/Items.js';
-import {
-  animateMobVisuals,
-  buildBirdModel,
-  buildDeerModel,
-  buildFishModel,
-  buildNpcModel,
-  buildRabbitModel
-} from './NpcModels.js';
+import { getEntityBlueprint } from '../../../engine/src/entities/EntityRegistry.js';
+import { animateRegisteredModel, buildRegisteredModel } from './ModelRegistry.js';
 
 const GRAVITY = 26;
 
@@ -925,13 +919,8 @@ export class MobManager {
     if (kind === 'monster') return new Monster(this.world, this.shared, x, y, z);
     if (kind === 'sheep') return new Sheep(this.world, this.shared, x, y, z);
 
-    const dims = {
-      rabbit: { maxHp: 6, width: 0.45, height: 0.55 },
-      deer: { maxHp: 14, width: 0.85, height: 1.55 },
-      bird: { maxHp: 5, width: 0.4, height: 0.4 },
-      fish: { maxHp: 4, width: 0.45, height: 0.35 },
-      npc: { maxHp: 20, width: 0.65, height: 1.8 }
-    }[kind] || { maxHp: 10, width: 0.78, height: 1.15 };
+    const bp = getEntityBlueprint(kind);
+    const dims = bp.physics;
 
     const m = new Mob(this.world, kind, x, y, z, {
       maxHp: dims.maxHp,
@@ -940,11 +929,8 @@ export class MobManager {
       hitColor: 0xffffff
     });
     m.variant = variant;
-    if (kind === 'rabbit') buildRabbitModel(m);
-    else if (kind === 'deer') buildDeerModel(m);
-    else if (kind === 'bird') buildBirdModel(m, variant);
-    else if (kind === 'fish') buildFishModel(m);
-    else if (kind === 'npc') buildNpcModel(m, variant);
+    m.modelKey = bp.replication?.modelKey || kind;
+    buildRegisteredModel(m, m.modelKey, variant);
     m.attachHealthBar(this.shared);
     return m;
   }
@@ -966,9 +952,21 @@ export class MobManager {
     return best;
   }
 
-  syncRemoteEntities(serverEntities) {
+  syncRemoteEntities(serverEntities, isDelta = false, removedEntityIds = []) {
     if (!this.remoteControlled) return;
-    const seen = new Set();
+    const seen = isDelta ? null : new Set();
+
+    if (isDelta && Array.isArray(removedEntityIds) && removedEntityIds.length > 0) {
+      const removedSet = new Set(removedEntityIds);
+      for (let i = this.mobs.length - 1; i >= 0; i--) {
+        const m = this.mobs[i];
+        if (m.netId && removedSet.has(m.netId)) {
+          this.group.remove(m.root);
+          this.remoteEntityMap.delete(m.netId);
+          this.mobs.splice(i, 1);
+        }
+      }
+    }
 
     for (const se of serverEntities) {
       if (this.world.streamingMode) {
@@ -979,7 +977,7 @@ export class MobManager {
           continue;
         }
       }
-      seen.add(se.id);
+      if (seen) seen.add(se.id);
       let m = this.remoteEntityMap.get(se.id);
       // Trust backend 3D authoritative Y (never snap to treetop getSurfaceHeight)
       const targetY = typeof se.y === 'number'
@@ -1010,12 +1008,14 @@ export class MobManager {
       }
     }
 
-    for (let i = this.mobs.length - 1; i >= 0; i--) {
-      const m = this.mobs[i];
-      if (m.netId && !seen.has(m.netId)) {
-        this.group.remove(m.root);
-        this.remoteEntityMap.delete(m.netId);
-        this.mobs.splice(i, 1);
+    if (seen) {
+      for (let i = this.mobs.length - 1; i >= 0; i--) {
+        const m = this.mobs[i];
+        if (m.netId && !seen.has(m.netId)) {
+          this.group.remove(m.root);
+          this.remoteEntityMap.delete(m.netId);
+          this.mobs.splice(i, 1);
+        }
       }
     }
   }
@@ -1294,7 +1294,7 @@ export class MobManager {
           m.updateHealthBar(this.camera);
 
           const spd = Math.hypot(m.remoteVx || 0, m.remoteVz || 0);
-          animateMobVisuals(m, dt, spd, m.remoteState || 'idle');
+          animateRegisteredModel(m, dt, spd, m.remoteState || 'idle');
           if (this.onMobSound) {
             m._stepSoundTimer = (m._stepSoundTimer ?? Math.random() * 0.4) - dt;
             if (spd > 0.35 && m.kind !== 'bird' && m.kind !== 'fish' && m._stepSoundTimer <= 0) {
@@ -1400,7 +1400,7 @@ export class MobManager {
         m.root.position.copy(m.position);
         m.root.rotation.y = m.yaw;
         m.updateHealthBar(this.camera);
-        animateMobVisuals(m, dt, m.kind === 'bird' ? 2.8 : 1.3, m.kind === 'bird' ? 'fly' : 'walk');
+        animateRegisteredModel(m, dt, m.kind === 'bird' ? 2.8 : 1.3, m.kind === 'bird' ? 'fly' : 'walk');
       }
 
       // 3D entity footstep and vocalization sounds

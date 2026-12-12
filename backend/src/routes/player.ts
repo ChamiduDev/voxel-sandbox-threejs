@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { playersCol } from '../db/mongo.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
-import { CharacterConfig } from '../types.js';
+import { CharacterConfig, PlayerSettings } from '../types.js';
 import { config } from '../config.js';
 import { MapRoom } from '../ws/MapRoom.js';
 
@@ -23,11 +23,14 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response):
         role: doc.role || 'general',
         displayName: doc.displayName,
         characterConfig: doc.characterConfig,
+        settings: doc.settings || { masterVolume: 1, sfxVolume: 1, musicVolume: 1 },
         savedState: doc.savedState || null,
         profileCompleted: Boolean(doc.profileCompleted),
       },
       world: {
         id: config.serverMapId,
+        seed: room.getSeed(),
+        spawn: room.getSpawnPoint(),
         mapServerUrl: config.mapServerUrl,
         paused: room.isPaused(),
       },
@@ -90,6 +93,43 @@ router.put('/character', requireAuth, async (req: AuthenticatedRequest, res: Res
     console.error('PUT /api/player/character error:', err);
     res.status(500).json({ error: 'Failed to save character settings' });
   }
+});
+
+router.put('/settings', requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const body = req.body as Partial<PlayerSettings>;
+    const clamp01 = (v: unknown, fallback = 1) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback;
+
+    const sanitized: PlayerSettings = {
+      masterVolume: clamp01(body?.masterVolume, 1),
+      sfxVolume: clamp01(body?.sfxVolume, 1),
+      musicVolume: clamp01(body?.musicVolume, 1),
+    };
+
+    await playersCol().updateOne(
+      { id: req.user!.playerId },
+      { $set: { settings: sanitized, updatedAt: new Date() } }
+    );
+
+    res.json({ settings: sanitized });
+  } catch (err) {
+    console.error('PUT /api/player/settings error:', err);
+    res.status(500).json({ error: 'Failed to save player settings' });
+  }
+});
+
+router.get('/deltas', requireAuth, (req: AuthenticatedRequest, res: Response): void => {
+  const cx = Math.floor(Number(req.query.cx ?? 256));
+  const cy = Math.floor(Number(req.query.cy ?? 1));
+  const cz = Math.floor(Number(req.query.cz ?? 256));
+  const radius = Math.max(0, Math.min(8, Math.floor(Number(req.query.radius ?? 6))));
+  const yRadius = Math.max(1, Math.min(6, Math.floor(Number(req.query.yRadius ?? 5))));
+  res.json({
+    seed: room.getSeed(),
+    spawn: room.getSpawnPoint(),
+    blocks: room.getWorldDeltas(cx, cy, cz, radius, yRadius),
+  });
 });
 
   return router;
