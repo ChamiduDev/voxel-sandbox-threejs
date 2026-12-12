@@ -1,3 +1,5 @@
+import { getTouchSensitivity, setTouchSensitivity } from './TouchControls.js';
+
 export class SettingsUI {
   constructor({ gameClient, resources, hud }) {
     this.gameClient = gameClient;
@@ -40,12 +42,20 @@ export class SettingsUI {
 
   render() {
     const vols = this.resources.getVolumes();
+    const touchSensPct = Math.round(getTouchSensitivity() * 100);
     this.panel.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <h3 style="margin:0;font-size:18px;letter-spacing:0.5px;">SETTINGS</h3>
         <button id="settings-close-x" style="background:#2a3444;color:#fff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;">Close</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;">
+            <span>Touch Look Sensitivity</span>
+            <span id="val-touch-sens">${touchSensPct}%</span>
+          </div>
+          <input id="sl-touch-sens" type="range" min="40" max="250" value="${touchSensPct}" style="width:100%;" />
+        </div>
         <div>
           <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;">
             <span>Master Volume</span>
@@ -73,12 +83,19 @@ export class SettingsUI {
       </div>
     `;
 
+    const slTouchSens = this.panel.querySelector('#sl-touch-sens');
+    const valTouchSens = this.panel.querySelector('#val-touch-sens');
     const slMaster = this.panel.querySelector('#sl-master');
     const slSfx = this.panel.querySelector('#sl-sfx');
     const slMusic = this.panel.querySelector('#sl-music');
     const valMaster = this.panel.querySelector('#val-master');
     const valSfx = this.panel.querySelector('#val-sfx');
     const valMusic = this.panel.querySelector('#val-music');
+
+    slTouchSens.addEventListener('input', () => {
+      valTouchSens.textContent = `${slTouchSens.value}%`;
+      setTouchSensitivity(Number(slTouchSens.value) / 100);
+    });
 
     const applyLive = () => {
       const next = {

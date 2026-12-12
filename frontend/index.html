@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Voxel Sandbox</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -66,7 +66,7 @@
     /* ---------- Top-right stats ---------- */
     #stats {
       position: fixed; top: 14px; right: 14px; display: flex; gap: 10px;
-      pointer-events: none; z-index: 5;
+      pointer-events: none; z-index: 10;
     }
     .stat {
       background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.22);
@@ -95,7 +95,7 @@
       position: fixed; bottom: 82px; left: 50%; transform: translateX(-50%);
       width: 548px; max-width: calc(100vw - 24px);
       display: flex; align-items: center; justify-content: space-between;
-      pointer-events: none; z-index: 5;
+      pointer-events: none; z-index: 10;
     }
     #health-bar {
       display: flex; align-items: center; gap: 8px;
@@ -134,7 +134,7 @@
       position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
       display: flex; gap: 4px; padding: 4px;
       background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.22);
-      border-radius: 4px; z-index: 6;
+      border-radius: 4px; z-index: 10;
     }
     .slot {
       position: relative; width: 50px; height: 50px;
@@ -393,6 +393,70 @@
       background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.3);
       padding: 1px 6px; border-radius: 3px; font-family: inherit;
     }
+
+    /* ---------- Mobile HUD & Responsive Layout ---------- */
+    body.is-mobile {
+      overscroll-behavior: none;
+      touch-action: none;
+    }
+    body.is-mobile #hud-actions { display: none; }
+    body.is-mobile #stats {
+      top: calc(10px + env(safe-area-inset-top, 0px));
+      right: calc(10px + env(safe-area-inset-right, 0px));
+      gap: 6px;
+    }
+    body.is-mobile .stat {
+      padding: 4px 8px; font-size: 12px; min-width: 66px; border-width: 1px;
+    }
+    body.is-mobile #debug-hud {
+      top: calc(40px + env(safe-area-inset-top, 0px));
+      right: calc(10px + env(safe-area-inset-right, 0px));
+      bottom: auto;
+      font-size: 10px; padding: 3px 7px; opacity: 0.85;
+    }
+    body.is-mobile #hotbar {
+      bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+      gap: 2px; padding: 3px;
+      max-width: calc(100vw - 16px);
+    }
+    body.is-mobile .slot {
+      width: clamp(28px, 6.4vw, 36px);
+      height: clamp(28px, 6.4vw, 36px);
+      border-width: 1.5px;
+    }
+    body.is-mobile .slot canvas {
+      width: 22px; height: 22px;
+    }
+    body.is-mobile .slot .key { display: none; }
+    body.is-mobile .slot .count { font-size: 10px; right: 2px; bottom: 0; }
+    body.is-mobile #hud-bottom-meta {
+      bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+      width: auto; gap: 8px;
+      max-width: calc(100vw - 20px);
+    }
+    body.is-mobile #health-bar {
+      padding: 3px 7px; gap: 5px; border-width: 1px;
+    }
+    body.is-mobile .heart { width: 12px; height: 12px; }
+    body.is-mobile .heart svg { width: 12px; height: 12px; }
+    body.is-mobile #hp-text { font-size: 11px; min-width: 34px; }
+    body.is-mobile #item-label {
+      padding: 3px 7px; font-size: 11px; border-width: 1px;
+      max-width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    body.is-mobile #mine-bar { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); width: 140px; height: 9px; }
+    body.is-mobile #hud-toast { top: calc(56px + env(safe-area-inset-top, 0px)); font-size: 12px; padding: 5px 12px; }
+    body.is-mobile #main-menu { overflow-y: auto; justify-content: flex-start; padding-top: 24px; }
+    body.is-mobile #main-menu h1 { font-size: 28px; letter-spacing: 3px; }
+    body.is-mobile #overlay p { display: none; }
+    body.is-mobile #overlay h1, body.is-mobile #death-overlay h1 { font-size: 30px; letter-spacing: 3px; }
+    body.is-mobile #overlay .play, body.is-mobile #death-overlay .play {
+      padding: 10px 20px; font-size: 14px; min-height: 44px;
+    }
+    body.is-mobile #crafting-panel {
+      max-height: calc(100dvh - 16px); padding: 10px 12px;
+    }
+    body.is-mobile #crafting-header h2 { font-size: 15px; letter-spacing: 1.5px; }
   </style>
 </head>
 <body>

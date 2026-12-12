@@ -125,6 +125,11 @@ export class HUD {
         e.stopPropagation();
         this.selectSlot(i);
       });
+      slot.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.selectSlot(i);
+      }, { passive: false });
 
       this.hotbarEl.appendChild(slot);
       this.slotEls.push({ el: slot, canvas, countEl: count });

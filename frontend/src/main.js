@@ -21,11 +21,20 @@ import { InGameAdminUI } from './network/InGameAdminUI.js';
 /* ------------------------------------------------------------------ */
 const container = document.getElementById('app');
 
+const isMobile = isMobileDevice();
+if (typeof document !== 'undefined' && document.body) {
+  document.body.classList.toggle('is-mobile', isMobile);
+}
+
 const renderer = new THREE.WebGLRenderer({
-  antialias: true,
+  antialias: !isMobile,
   powerPreference: 'high-performance'
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(
+  isMobile
+    ? Math.min(window.devicePixelRatio || 1, 1.35)
+    : Math.min(window.devicePixelRatio || 1, 2)
+);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 container.appendChild(renderer.domElement);
@@ -223,6 +232,35 @@ function startNewGame() {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Input                                                             */
+/* ------------------------------------------------------------------ */
+const input = {
+  forward: false,
+  back: false,
+  left: false,
+  right: false,
+  moveX: 0,
+  moveY: 0,
+  jump: false,
+  sprint: false,
+  ascend: false,
+  descend: false
+};
+
+function clearMoveInput() {
+  input.forward = false;
+  input.back = false;
+  input.left = false;
+  input.right = false;
+  input.moveX = 0;
+  input.moveY = 0;
+  input.jump = false;
+  input.sprint = false;
+  input.ascend = false;
+  input.descend = false;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Player health / respawn hooks                                     */
 /* ------------------------------------------------------------------ */
 const touchControls = new TouchControls({
@@ -252,6 +290,9 @@ const touchControls = new TouchControls({
       const third = player.toggleThirdPerson();
       hud.showToast(third ? 'Third-person view' : 'First-person view', 1.4);
     }
+  },
+  onToggleTorch: () => {
+    if (!player.dead) toggleLeftHandTorch();
   }
 });
 
@@ -309,30 +350,7 @@ async function handleRespawn() {
   requestLock();
 }
 
-/* ------------------------------------------------------------------ */
-/*  Input                                                             */
-/* ------------------------------------------------------------------ */
-const input = {
-  forward: false,
-  back: false,
-  left: false,
-  right: false,
-  jump: false,
-  sprint: false,
-  ascend: false,
-  descend: false
-};
-
-function clearMoveInput() {
-  input.forward = false;
-  input.back = false;
-  input.left = false;
-  input.right = false;
-  input.jump = false;
-  input.sprint = false;
-  input.ascend = false;
-  input.descend = false;
-}
+// Input handlers below use the `input` state declared above.
 
 playBtn.addEventListener('click', (e) => {
   e.stopPropagation();

@@ -336,17 +336,22 @@ export class Player {
     this._forward.set(-Math.sin(activeYaw), 0, -Math.cos(activeYaw));
     this._right.set(Math.cos(activeYaw), 0, -Math.sin(activeYaw));
 
-    let mx = 0, mz = 0;
-    if (input.forward) { mx += this._forward.x; mz += this._forward.z; }
-    if (input.back) { mx -= this._forward.x; mz -= this._forward.z; }
-    if (input.left) { mx -= this._right.x; mz -= this._right.z; }
-    if (input.right) { mx += this._right.x; mz += this._right.z; }
+    const kbX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const kbY = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
+    const stickX = input.moveX || 0;
+    const stickY = input.moveY || 0;
+    const axisX = Math.abs(stickX) > 0.01 ? stickX : kbX;
+    const axisY = Math.abs(stickY) > 0.01 ? stickY : kbY;
+
+    let mx = this._forward.x * axisY + this._right.x * axisX;
+    let mz = this._forward.z * axisY + this._right.z * axisX;
 
     const len = Math.hypot(mx, mz);
-    this.moving = len > 0.001;
+    const moveScale = Math.min(1, Math.hypot(axisX, axisY));
+    this.moving = len > 0.001 && moveScale > 0.05;
     if (len > 0.001) {
-      mx /= len;
-      mz /= len;
+      mx = (mx / len) * moveScale;
+      mz = (mz / len) * moveScale;
       if (this.thirdPerson) {
         const targetYaw = Math.atan2(-mx, -mz);
         let diff = targetYaw - this.yaw;
