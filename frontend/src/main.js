@@ -769,7 +769,7 @@ function animate() {
   const holdingTorch =
     player.leftHandTorch ||
     (hud.getSelectedItem() === ITEM_TORCH && hud.hasItem(ITEM_TORCH));
-  torchManager.update(dt, player.position, holdingTorch, player.dead);
+  torchManager.update(dt, player.position, holdingTorch, player.dead, gameClient.getRemoteTorchHolders());
 
   hud.update(
     dt,

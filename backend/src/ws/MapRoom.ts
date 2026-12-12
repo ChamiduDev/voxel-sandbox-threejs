@@ -454,6 +454,7 @@ export class MapRoom {
       hp: savedState?.hp ?? 20,
       maxHp: savedState?.maxHp ?? 20,
       heldItem: null,
+      leftHandTorch: false,
       swinging: false,
       eating: false,
       godMode: false,
@@ -523,7 +524,14 @@ export class MapRoom {
       if (typeof msg.vz === 'number' && Number.isFinite(msg.vz)) p.vz = msg.vz;
       if (typeof msg.hp === 'number' && Number.isFinite(msg.hp)) p.hp = msg.hp;
       if (typeof msg.maxHp === 'number' && Number.isFinite(msg.maxHp)) p.maxHp = msg.maxHp;
-      if (typeof msg.heldItem === 'number' || msg.heldItem === null) p.heldItem = msg.heldItem;
+      if (
+        msg.heldItem === null ||
+        (typeof msg.heldItem === 'number' && Number.isFinite(msg.heldItem)) ||
+        (typeof msg.heldItem === 'string' && msg.heldItem.length > 0 && msg.heldItem.length <= 64)
+      ) {
+        p.heldItem = msg.heldItem;
+      }
+      if (typeof msg.leftHandTorch === 'boolean') p.leftHandTorch = msg.leftHandTorch;
       if (typeof msg.swinging === 'boolean') p.swinging = msg.swinging;
       if (typeof msg.eating === 'boolean') p.eating = msg.eating;
       if (typeof msg.godMode === 'boolean') {

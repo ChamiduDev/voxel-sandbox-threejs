@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { ResourceManager } from './ResourceManager.js';
 import { createPlayerTextures } from '../world/Textures.js';
-import { BLOCK_DEFS } from '../world/World.js';
+import { ItemMeshBuilder, applyThirdPersonItemPose } from '../player/HeldItem.js';
+import { ITEM_TORCH } from '../items/Items.js';
 
 const DEFAULT_BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:12046';
 
@@ -50,6 +51,8 @@ export class GameClient {
     this.remoteGroup.name = 'remote-players-group';
     this.scene.add(this.remoteGroup);
     this.remotePlayers = new Map();
+    this.itemMeshBuilder = new ItemMeshBuilder(this.world);
+    this._remoteTorchHolders = [];
     this.corpses = new Map();
     this.seenCorpseIds = new Set();
     this.syncedDropIds = new Set();
@@ -672,8 +675,14 @@ export class GameClient {
           rp.targetYaw = p.yaw || 0;
           rp.swinging = Boolean(p.swinging);
           rp.eating = Boolean(p.eating);
-          if (rp.heldItemId !== p.heldItem) {
-            rp.heldItemId = p.heldItem ?? null;
+          const nextLeftTorch = Boolean(p.leftHandTorch);
+          if (rp.leftHandTorch !== nextLeftTorch) {
+            rp.leftHandTorch = nextLeftTorch;
+            if (rp.parts?.leftTorch) rp.parts.leftTorch.visible = nextLeftTorch;
+          }
+          const nextHeldItem = p.heldItem ?? null;
+          if (rp.heldItemId !== nextHeldItem) {
+            rp.heldItemId = nextHeldItem;
             this.updateRemoteHeldItem(rp, rp.heldItemId);
           }
         }
@@ -1059,14 +1068,18 @@ export class GameClient {
     const { bodyGroup, parts, scale } = this.buildCharacterBody(p.characterConfig);
     group.add(bodyGroup);
 
-    // Held item indicator attached to remote player's right hand
-    const heldMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.22, 0.22),
-      new THREE.MeshLambertMaterial({ color: 0xffffff })
-    );
-    heldMesh.position.set(0, -0.58, -0.14);
-    heldMesh.visible = false;
-    parts.rightArmPivot.add(heldMesh);
+    // Held item mount attached to remote player's right hand (matches local third-person HeldItem)
+    const heldMount = new THREE.Group();
+    heldMount.position.set(0.0, -0.52, -0.14);
+    heldMount.rotation.set(0.25, 0, 0);
+    parts.rightArmPivot.add(heldMount);
+
+    // Off-hand torch attached to remote player's left hand
+    const leftTorch = this.itemMeshBuilder.buildTorchMesh();
+    leftTorch.position.set(0.0, -0.52, -0.14);
+    leftTorch.rotation.set(0.25, 0, 0);
+    leftTorch.visible = Boolean(p.leftHandTorch);
+    parts.leftArmPivot.add(leftTorch);
 
     group.scale.setScalar(scale);
     group.position.set(p.x, p.y, p.z);
@@ -1077,12 +1090,14 @@ export class GameClient {
 
     const rp = {
       mesh: group,
-      parts: { ...parts, heldMesh, nameSprite },
+      parts: { ...parts, heldMount, leftTorch, nameSprite },
       walkTime: 0,
       actionTime: 0,
       swinging: Boolean(p.swinging),
       eating: Boolean(p.eating),
+      leftHandTorch: Boolean(p.leftHandTorch),
       heldItemId: p.heldItem ?? null,
+      heldMeshes: new Map(),
       targetPos: new THREE.Vector3(p.x, p.y, p.z),
       velocity: new THREE.Vector3(p.vx || 0, p.vy || 0, p.vz || 0),
       targetYaw: p.yaw || 0,
@@ -1165,15 +1180,30 @@ export class GameClient {
   }
 
   updateRemoteHeldItem(rp, itemId) {
-    const heldMesh = rp?.parts?.heldMesh;
-    if (!heldMesh) return;
-    if (itemId === null || itemId === undefined) {
-      heldMesh.visible = false;
-      return;
+    const heldMount = rp?.parts?.heldMount;
+    if (!heldMount) return;
+    heldMount.clear();
+    if (itemId === null || itemId === undefined) return;
+
+    let mesh = rp.heldMeshes?.get(itemId);
+    if (!mesh) {
+      mesh = this.itemMeshBuilder.buildMesh(itemId);
+      if (mesh && rp.heldMeshes) rp.heldMeshes.set(itemId, mesh);
     }
-    const def = BLOCK_DEFS[itemId];
-    heldMesh.material.color.setHex(def?.color ?? 0xd4a373);
-    heldMesh.visible = true;
+    if (mesh) {
+      applyThirdPersonItemPose(mesh, itemId);
+      heldMount.add(mesh);
+    }
+  }
+
+  getRemoteTorchHolders() {
+    this._remoteTorchHolders.length = 0;
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.leftHandTorch || rp.heldItemId === ITEM_TORCH) {
+        this._remoteTorchHolders.push(rp.mesh.position);
+      }
+    }
+    return this._remoteTorchHolders;
   }
 
   sendBlockChange(x, y, z, blockType) {
@@ -1283,12 +1313,12 @@ export class GameClient {
           legSwing = Math.sin(rp.walkTime) * 0.75;
           rp.parts.leftLegPivot.rotation.x = legSwing;
           rp.parts.rightLegPivot.rotation.x = -legSwing;
-          rp.parts.leftArmPivot.rotation.x = legSwing * 0.8;
+          rp.parts.leftArmPivot.rotation.x = rp.leftHandTorch ? -0.45 + legSwing * 0.25 : legSwing * 0.8;
         } else {
           rp.walkTime += dt * 1.2;
           rp.parts.leftLegPivot.rotation.x = 0;
           rp.parts.rightLegPivot.rotation.x = 0;
-          rp.parts.leftArmPivot.rotation.x = 0;
+          rp.parts.leftArmPivot.rotation.x = rp.leftHandTorch ? -0.45 : 0;
           rp.parts.head.rotation.x = Math.sin(rp.walkTime * 0.5) * 0.03;
         }
 
@@ -1358,6 +1388,7 @@ export class GameClient {
         maxHp: this.player.maxHp,
         dead: Boolean(this.player.dead),
         heldItem: this.hud ? this.hud.getSelectedItem() : null,
+        leftHandTorch: Boolean(this.player.leftHandTorch),
         swinging: this.player.swingTimer > 0,
         eating: this.player.eatTimer > 0,
         godMode: Boolean(this.player.godMode),

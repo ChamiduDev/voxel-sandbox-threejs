@@ -6,25 +6,22 @@ import {
   TOOL_HOE,
   TOOL_STONE_PICKAXE,
   TOOL_STONE_HOE,
+  ITEM_STICK,
   ITEM_TORCH,
-  isFood
+  ITEM_DOOR,
+  isFood,
+  isTool
 } from '../items/Items.js';
 
 export { TOOL_PICKAXE, TOOL_HOE, TOOL_STONE_PICKAXE, TOOL_STONE_HOE };
 
 /**
- * Shared procedural 3D meshes for Pickaxes, Hoes, Torches, Food items, and Blocks,
- * mounted both on the player's third-person rightArmPivot and
- * on a first-person camera arm viewmodel.
+ * Shared procedural 3D mesh factory for tools, torches, materials, food items, and blocks.
+ * Reused by both local HeldItem (1st/3rd person) and remote player rendering.
  */
-export class HeldItem {
-  constructor(world, rightArmPivot, camera, armTexture, leftArmPivot = null) {
+export class ItemMeshBuilder {
+  constructor(world) {
     this.world = world;
-    this.camera = camera;
-    this.currentItem = null;
-    this.leftHandTorchEnabled = false;
-
-    /* Shared materials for 3D tools & torch */
     this.woodMat = new THREE.MeshLambertMaterial({ color: 0x7c5229 });
     this.woodHeadMat = new THREE.MeshLambertMaterial({ color: 0xb4804a });
     this.woodHeadDarkMat = new THREE.MeshLambertMaterial({ color: 0x875c30 });
@@ -33,71 +30,9 @@ export class HeldItem {
     this.flameMat = new THREE.MeshBasicMaterial({ color: 0xffb12b });
     this.flameCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff5bd });
     this.foodGeo = new THREE.BoxGeometry(0.28, 0.28, 0.045);
-
-    /* ---------------- Third-person mount (attached to rightArmPivot) ---------------- */
-    this.tpMount = new THREE.Group();
-    this.tpMount.position.set(0.0, -0.52, -0.14);
-    this.tpMount.rotation.set(0.25, 0, 0);
-    rightArmPivot.add(this.tpMount);
-
-    /* ---------------- First-person viewmodel (attached to camera) ---------------- */
-    this.fpRoot = new THREE.Group();
-    this.fpRoot.position.set(0.46, -0.44, -0.62);
-    this.fpRoot.rotation.set(0.18, -0.28, 0.08);
-    camera.add(this.fpRoot);
-
-    this.fpSwingPivot = new THREE.Group();
-    this.fpRoot.add(this.fpSwingPivot);
-
-    const fpArmGeo = new THREE.BoxGeometry(0.18, 0.48, 0.18);
-    const fpArmMat = new THREE.MeshLambertMaterial({ map: armTexture });
-    this.fpArm = new THREE.Mesh(fpArmGeo, fpArmMat);
-    this.fpArm.position.set(0.06, -0.16, 0.12);
-    this.fpArm.rotation.set(-0.95, 0.12, -0.18);
-    this.fpSwingPivot.add(this.fpArm);
-
-    this.fpMount = new THREE.Group();
-    this.fpMount.position.set(-0.04, 0.04, -0.12);
-    this.fpSwingPivot.add(this.fpMount);
-
-    /* ---------------- Left-hand (off-hand) Torch ---------------- */
-    this.tpLeftTorch = this.buildTorchMesh();
-    this.tpLeftTorch.position.set(0.0, -0.52, -0.14);
-    this.tpLeftTorch.rotation.set(0.25, 0, 0);
-    this.tpLeftTorch.visible = false;
-    if (leftArmPivot) leftArmPivot.add(this.tpLeftTorch);
-
-    this.fpLeftRoot = new THREE.Group();
-    this.fpLeftRoot.position.set(-0.46, -0.44, -0.62);
-    this.fpLeftRoot.rotation.set(0.18, 0.28, -0.08);
-    this.fpLeftRoot.visible = false;
-    camera.add(this.fpLeftRoot);
-
-    const fpLeftArm = new THREE.Mesh(fpArmGeo, fpArmMat);
-    fpLeftArm.position.set(-0.06, -0.16, 0.12);
-    fpLeftArm.rotation.set(-0.95, -0.12, 0.18);
-    this.fpLeftRoot.add(fpLeftArm);
-
-    const fpLeftTorch = this.buildTorchMesh();
-    fpLeftTorch.position.set(0.04, 0.04, -0.12);
-    this.fpLeftRoot.add(fpLeftTorch);
-
-    /* Caches for 3D tool/torch/food/block meshes */
-    this.tpMeshes = new Map();
-    this.fpMeshes = new Map();
     this.foodMaterials = new Map();
-
-    this.setItem(TOOL_PICKAXE);
   }
 
-  setLeftHandTorch(enabled) {
-    this.leftHandTorchEnabled = Boolean(enabled);
-    this.tpLeftTorch.visible = this.leftHandTorchEnabled;
-  }
-
-  /* ------------------------------------------------------------------ */
-  /*  Mesh builders                                                     */
-  /* ------------------------------------------------------------------ */
   buildPickaxeMesh(isStone) {
     const g = new THREE.Group();
     const mainMat = isStone ? this.stoneMat : this.woodHeadMat;
@@ -174,6 +109,25 @@ export class HeldItem {
     return g;
   }
 
+  buildStickMesh() {
+    const stick = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.46, 0.055), this.woodMat);
+    stick.position.set(0, 0.16, 0);
+    return stick;
+  }
+
+  buildDoorMesh() {
+    const g = new THREE.Group();
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.4, 0.045), this.woodHeadMat);
+    panel.position.set(0, 0.12, 0);
+    g.add(panel);
+
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.06, 0.07), this.woodHeadDarkMat);
+    handle.position.set(0.06, 0.12, 0);
+    g.add(handle);
+
+    return g;
+  }
+
   buildFoodMesh(foodId) {
     let mat = this.foodMaterials.get(foodId);
     if (!mat) {
@@ -204,24 +158,113 @@ export class HeldItem {
     return mesh;
   }
 
+  buildMesh(item) {
+    if (item === TOOL_PICKAXE) return this.buildPickaxeMesh(false);
+    if (item === TOOL_STONE_PICKAXE) return this.buildPickaxeMesh(true);
+    if (item === TOOL_HOE) return this.buildHoeMesh(false);
+    if (item === TOOL_STONE_HOE) return this.buildHoeMesh(true);
+    if (item === ITEM_TORCH) return this.buildTorchMesh();
+    if (item === ITEM_STICK) return this.buildStickMesh();
+    if (item === ITEM_DOOR) return this.buildDoorMesh();
+    if (isFood(item)) return this.buildFoodMesh(item);
+    if (typeof item === 'number' && BLOCK_DEFS[item]) return this.buildBlockMesh(item);
+    return null;
+  }
+}
+
+export function applyThirdPersonItemPose(mesh, item) {
+  if (!mesh) return;
+  if (isTool(item) || item === ITEM_STICK) {
+    mesh.rotation.set(0.65, 0, 0);
+    mesh.position.set(0, -0.04, -0.04);
+  } else if (item === ITEM_TORCH) {
+    mesh.rotation.set(0.55, 0, 0);
+    mesh.position.set(0, -0.02, -0.05);
+  } else if (item === ITEM_DOOR) {
+    mesh.rotation.set(0.25, 0.35, 0);
+    mesh.position.set(0, 0.02, -0.06);
+  } else if (isFood(item)) {
+    mesh.rotation.set(0.2, 0.4, 0.1);
+    mesh.position.set(0, 0.04, -0.06);
+  }
+}
+
+/**
+ * Shared procedural 3D meshes for Pickaxes, Hoes, Torches, Food items, and Blocks,
+ * mounted both on the player's third-person rightArmPivot and
+ * on a first-person camera arm viewmodel.
+ */
+export class HeldItem {
+  constructor(world, rightArmPivot, camera, armTexture, leftArmPivot = null) {
+    this.world = world;
+    this.camera = camera;
+    this.currentItem = null;
+    this.leftHandTorchEnabled = false;
+    this.builder = new ItemMeshBuilder(world);
+
+    /* ---------------- Third-person mount (attached to rightArmPivot) ---------------- */
+    this.tpMount = new THREE.Group();
+    this.tpMount.position.set(0.0, -0.52, -0.14);
+    this.tpMount.rotation.set(0.25, 0, 0);
+    rightArmPivot.add(this.tpMount);
+
+    /* ---------------- First-person viewmodel (attached to camera) ---------------- */
+    this.fpRoot = new THREE.Group();
+    this.fpRoot.position.set(0.46, -0.44, -0.62);
+    this.fpRoot.rotation.set(0.18, -0.28, 0.08);
+    camera.add(this.fpRoot);
+
+    this.fpSwingPivot = new THREE.Group();
+    this.fpRoot.add(this.fpSwingPivot);
+
+    const fpArmGeo = new THREE.BoxGeometry(0.18, 0.48, 0.18);
+    const fpArmMat = new THREE.MeshLambertMaterial({ map: armTexture });
+    this.fpArm = new THREE.Mesh(fpArmGeo, fpArmMat);
+    this.fpArm.position.set(0.06, -0.16, 0.12);
+    this.fpArm.rotation.set(-0.95, 0.12, -0.18);
+    this.fpSwingPivot.add(this.fpArm);
+
+    this.fpMount = new THREE.Group();
+    this.fpMount.position.set(-0.04, 0.04, -0.12);
+    this.fpSwingPivot.add(this.fpMount);
+
+    /* ---------------- Left-hand (off-hand) Torch ---------------- */
+    this.tpLeftTorch = this.builder.buildTorchMesh();
+    this.tpLeftTorch.position.set(0.0, -0.52, -0.14);
+    this.tpLeftTorch.rotation.set(0.25, 0, 0);
+    this.tpLeftTorch.visible = false;
+    if (leftArmPivot) leftArmPivot.add(this.tpLeftTorch);
+
+    this.fpLeftRoot = new THREE.Group();
+    this.fpLeftRoot.position.set(-0.46, -0.44, -0.62);
+    this.fpLeftRoot.rotation.set(0.18, 0.28, -0.08);
+    this.fpLeftRoot.visible = false;
+    camera.add(this.fpLeftRoot);
+
+    const fpLeftArm = new THREE.Mesh(fpArmGeo, fpArmMat);
+    fpLeftArm.position.set(-0.06, -0.16, 0.12);
+    fpLeftArm.rotation.set(-0.95, -0.12, 0.18);
+    this.fpLeftRoot.add(fpLeftArm);
+
+    const fpLeftTorch = this.builder.buildTorchMesh();
+    fpLeftTorch.position.set(0.04, 0.04, -0.12);
+    this.fpLeftRoot.add(fpLeftTorch);
+
+    /* Caches for 3D tool/torch/food/block meshes */
+    this.tpMeshes = new Map();
+    this.fpMeshes = new Map();
+
+    this.setItem(TOOL_PICKAXE);
+  }
+
+  setLeftHandTorch(enabled) {
+    this.leftHandTorchEnabled = Boolean(enabled);
+    this.tpLeftTorch.visible = this.leftHandTorchEnabled;
+  }
+
   getOrCreateMesh(cache, item) {
     if (cache.has(item)) return cache.get(item);
-    let obj = null;
-    if (item === TOOL_PICKAXE) {
-      obj = this.buildPickaxeMesh(false);
-    } else if (item === TOOL_STONE_PICKAXE) {
-      obj = this.buildPickaxeMesh(true);
-    } else if (item === TOOL_HOE) {
-      obj = this.buildHoeMesh(false);
-    } else if (item === TOOL_STONE_HOE) {
-      obj = this.buildHoeMesh(true);
-    } else if (item === ITEM_TORCH) {
-      obj = this.buildTorchMesh();
-    } else if (isFood(item)) {
-      obj = this.buildFoodMesh(item);
-    } else if (typeof item === 'number' && BLOCK_DEFS[item]) {
-      obj = this.buildBlockMesh(item);
-    }
+    const obj = this.builder.buildMesh(item);
     if (obj) cache.set(item, obj);
     return obj;
   }
@@ -236,24 +279,11 @@ export class HeldItem {
     this.tpMount.clear();
     this.fpMount.clear();
 
-    const isHandheldTool =
-      item === TOOL_PICKAXE ||
-      item === TOOL_STONE_PICKAXE ||
-      item === TOOL_HOE ||
-      item === TOOL_STONE_HOE;
+    const isHandheldTool = isTool(item) || item === ITEM_STICK;
 
     const tpMesh = this.getOrCreateMesh(this.tpMeshes, item);
     if (tpMesh) {
-      if (isHandheldTool) {
-        tpMesh.rotation.set(0.65, 0, 0);
-        tpMesh.position.set(0, -0.04, -0.04);
-      } else if (item === ITEM_TORCH) {
-        tpMesh.rotation.set(0.55, 0, 0);
-        tpMesh.position.set(0, -0.02, -0.05);
-      } else if (isFood(item)) {
-        tpMesh.rotation.set(0.2, 0.4, 0.1);
-        tpMesh.position.set(0, 0.04, -0.06);
-      }
+      applyThirdPersonItemPose(tpMesh, item);
       this.tpMount.add(tpMesh);
     }
 
@@ -265,6 +295,9 @@ export class HeldItem {
       } else if (item === ITEM_TORCH) {
         fpMesh.rotation.set(0.12, 0.1, -0.08);
         fpMesh.position.set(0.0, -0.04, -0.04);
+      } else if (item === ITEM_DOOR) {
+        fpMesh.rotation.set(0.1, 0.35, 0);
+        fpMesh.position.set(0.0, 0.04, -0.08);
       } else if (isFood(item)) {
         fpMesh.rotation.set(-0.08, 0.42, 0.06);
         fpMesh.position.set(0.0, 0.08, -0.08);

@@ -73,7 +73,8 @@ export interface LivePlayerState {
   vz: number;
   hp: number;
   maxHp: number;
-  heldItem: number | null;
+  heldItem: number | string | null;
+  leftHandTorch?: boolean;
   swinging: boolean;
   eating: boolean;
   godMode: boolean;

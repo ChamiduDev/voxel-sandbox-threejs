@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AIR } from './World.js';
 
 const LIGHT_POOL_SIZE = 10;
+const REMOTE_HELD_LIGHT_POOL_SIZE = 6;
 const LIGHT_MAX_DIST = 22;
 const LIGHT_MAX_DIST_SQ = LIGHT_MAX_DIST * LIGHT_MAX_DIST;
 
@@ -41,8 +42,18 @@ export class TorchManager {
     this.heldLight.visible = false;
     scene.add(this.heldLight);
 
-    /* Reusable scratch list for nearest-torch selection (zero GC churn) */
+    /* Pooled PointLights for remote players carrying a torch */
+    this.remoteHeldLightPool = [];
+    for (let i = 0; i < REMOTE_HELD_LIGHT_POOL_SIZE; i++) {
+      const light = new THREE.PointLight(0xffba66, 0, 12, 1.6);
+      light.visible = false;
+      scene.add(light);
+      this.remoteHeldLightPool.push(light);
+    }
+
+    /* Reusable scratch lists for nearest-torch selection (zero GC churn) */
     this._nearest = [];
+    this._nearestRemote = [];
   }
 
   keyOf(x, y, z) {
@@ -174,6 +185,10 @@ export class TorchManager {
       this.lightPool[i].intensity = 0;
       this.lightPool[i].visible = false;
     }
+    for (let i = 0; i < this.remoteHeldLightPool.length; i++) {
+      this.remoteHeldLightPool[i].intensity = 0;
+      this.remoteHeldLightPool[i].visible = false;
+    }
   }
 
   serialize() {
@@ -209,7 +224,7 @@ export class TorchManager {
   /* ------------------------------------------------------------------ */
   /*  Per-frame flicker + dynamic pooled PointLight assignment          */
   /* ------------------------------------------------------------------ */
-  update(dt, playerPos, holdingTorch, playerDead) {
+  update(dt, playerPos, holdingTorch, playerDead, remoteTorchHolders = null) {
     this.time += dt;
 
     // 1. Held torch warm glow around the player
@@ -221,6 +236,41 @@ export class TorchManager {
     } else {
       this.heldLight.visible = false;
       this.heldLight.intensity = 0;
+    }
+
+    // 1b. Remote players carrying torches
+    const nearestRemote = this._nearestRemote;
+    nearestRemote.length = 0;
+    if (Array.isArray(remoteTorchHolders)) {
+      for (let i = 0; i < remoteTorchHolders.length; i++) {
+        const pos = remoteTorchHolders[i];
+        const dx = pos.x - playerPos.x;
+        const dy = pos.y - playerPos.y;
+        const dz = pos.z - playerPos.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq <= LIGHT_MAX_DIST_SQ) {
+          nearestRemote.push({ pos, distSq, idx: i });
+        }
+      }
+      if (nearestRemote.length > REMOTE_HELD_LIGHT_POOL_SIZE) {
+        nearestRemote.sort((a, b) => a.distSq - b.distSq);
+      }
+    }
+    const activeRemoteCount = Math.min(REMOTE_HELD_LIGHT_POOL_SIZE, nearestRemote.length);
+    for (let i = 0; i < REMOTE_HELD_LIGHT_POOL_SIZE; i++) {
+      const light = this.remoteHeldLightPool[i];
+      if (i < activeRemoteCount) {
+        const { pos, distSq, idx } = nearestRemote[i];
+        const dist = Math.sqrt(distSq);
+        const fade = Math.max(0, Math.min(1, 1 - (dist - 15) / (LIGHT_MAX_DIST - 15)));
+        const flicker = 1 + Math.sin(this.time * 11.5 + idx) * 0.07 + Math.sin(this.time * 23.1 + idx) * 0.04;
+        light.visible = true;
+        light.position.set(pos.x, pos.y + 1.48, pos.z);
+        light.intensity = 2.4 * fade * flicker;
+      } else {
+        light.visible = false;
+        light.intensity = 0;
+      }
     }
 
     // 2. Collect nearby placed torches & animate subtle flame flicker
