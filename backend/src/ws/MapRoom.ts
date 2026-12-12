@@ -1,3 +1,5 @@
+import fs from 'fs/promises';
+import path from 'path';
 import { WebSocket } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 import { playersCol, PlayerSavedState } from '../db/mongo.js';
@@ -11,8 +13,8 @@ import {
   MapJsonState,
   TorchChange,
 } from '../types.js';
-import { createDefaultMapState, readMapFile, writeMapFile } from '../utils/mapStorage.js';
-import { BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, TerrainQuery } from '../world/TerrainQuery.js';
+import { createDefaultMapState, getMapFilePath, getMapsDir, readMapFile, writeMapFile } from '../utils/mapStorage.js';
+import { BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, CHUNK_SIZE, MAX_Y, MIN_Y, TerrainQuery } from '../world/TerrainQuery.js';
 import { EntitySimulator, SimEntity } from './EntitySimulator.js';
 import { filterTickForPlayer, isWithinRadius } from './interest.js';
 
@@ -44,6 +46,8 @@ export class MapRoom {
   private berryTimers = new Map<string, number>();
   private torchMap = new Map<string, { x: number; y: number; z: number; nx: number; ny: number; nz: number }>();
   private doorOwners = new Map<string, string>();
+  private bounds = { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
+  private expandedChunks = 0;
   private terrain!: TerrainQuery;
   private simulator!: EntitySimulator;
   private environment: EnvironmentState = {
@@ -89,6 +93,11 @@ export class MapRoom {
         }
       }
     }
+
+    this.bounds = this.mapState.world.bounds
+      ? { ...this.mapState.world.bounds }
+      : { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
+    this.expandedChunks = Number(this.mapState.world.expandedChunks || 0);
 
     this.terrain = new TerrainQuery(this.mapState.world.seed, this.blockMap);
     this.simulator = new EntitySimulator(this.terrain);
@@ -168,6 +177,104 @@ export class MapRoom {
 
   getEnvironment(): EnvironmentState & { paused: boolean } {
     return { ...this.environment, paused: this.paused };
+  }
+
+  getWorldStats() {
+    const widthChunks = this.bounds.maxCx - this.bounds.minCx + 1;
+    const depthChunks = this.bounds.maxCz - this.bounds.minCz + 1;
+    return {
+      seed: this.mapState?.world.seed ?? 0,
+      widthBlocks: widthChunks * CHUNK_SIZE,
+      depthBlocks: depthChunks * CHUNK_SIZE,
+      minY: MIN_Y,
+      maxY: MAX_Y,
+      bounds: { ...this.bounds },
+      expandedChunks: this.expandedChunks,
+    };
+  }
+
+  private expandBoundsForPlayer(px: number, pz: number): void {
+    const cx = Math.floor(px / CHUNK_SIZE);
+    const cz = Math.floor(pz / CHUNK_SIZE);
+    const pad = 10;
+    let changed = false;
+    let added = 0;
+    if (cx - pad < this.bounds.minCx) {
+      added += (this.bounds.minCx - (cx - pad)) * (this.bounds.maxCz - this.bounds.minCz + 1);
+      this.bounds.minCx = cx - pad;
+      changed = true;
+    }
+    if (cx + pad > this.bounds.maxCx) {
+      added += (cx + pad - this.bounds.maxCx) * (this.bounds.maxCz - this.bounds.minCz + 1);
+      this.bounds.maxCx = cx + pad;
+      changed = true;
+    }
+    if (cz - pad < this.bounds.minCz) {
+      added += (this.bounds.minCz - (cz - pad)) * (this.bounds.maxCx - this.bounds.minCx + 1);
+      this.bounds.minCz = cz - pad;
+      changed = true;
+    }
+    if (cz + pad > this.bounds.maxCz) {
+      added += (cz + pad - this.bounds.maxCz) * (this.bounds.maxCx - this.bounds.minCx + 1);
+      this.bounds.maxCz = cz + pad;
+      changed = true;
+    }
+    if (changed) {
+      this.expandedChunks += added;
+      this.dirty = true;
+    }
+  }
+
+  async destroyAndRecreateWorld(): Promise<ReturnType<MapRoom['getWorldStats']>> {
+    for (const conn of this.clients.values()) {
+      if (conn.ws.readyState === WebSocket.OPEN) {
+        this.sendJson(conn.ws, {
+          type: 'world_reset',
+          message: 'World was destroyed and recreated by the Server Owner.',
+        });
+        conn.ws.close(4010, 'World recreated');
+      }
+    }
+    this.clients.clear();
+    this.entities.clear();
+    this.drops.clear();
+    this.removedDropIds.length = 0;
+    this.pendingBlockChanges.length = 0;
+    this.pendingTorchChanges.length = 0;
+    this.blockMap.clear();
+    this.berryTimers.clear();
+    this.torchMap.clear();
+    this.doorOwners.clear();
+
+    // Delete map JSON & persisted chunk directory from disk
+    const mapFile = getMapFilePath(this.mapId);
+    const safeId = this.mapId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const chunksDir = path.join(getMapsDir(), `${safeId}_chunks`);
+    await fs.rm(mapFile, { force: true });
+    await fs.rm(chunksDir, { recursive: true, force: true });
+
+    // Clear saved player positions/inventories in MongoDB
+    await playersCol().updateMany({}, { $unset: { savedState: '' }, $set: { updatedAt: new Date() } });
+
+    // Create fresh world with brand-new random seed
+    const newSeed = Math.floor(Math.random() * 2147483000) + 1;
+    this.mapState = createDefaultMapState(newSeed);
+    this.bounds = { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
+    this.expandedChunks = 0;
+    this.mapState.world.bounds = { ...this.bounds };
+    this.mapState.world.expandedChunks = 0;
+    this.environment = { ...this.mapState.environment };
+    this.paused = false;
+    this.wasNight = this.isNightTime();
+    await writeMapFile(this.mapId, this.mapState);
+
+    this.terrain = new TerrainQuery(newSeed, this.blockMap);
+    this.simulator = new EntitySimulator(this.terrain);
+    this.ensureWildlifeNear(4096.5, 22, 4096.5);
+    this.dirty = true;
+    await this.flushIfDirty();
+
+    return this.getWorldStats();
   }
 
   updateEnvironment(env: Partial<EnvironmentState>): EnvironmentState & { paused: boolean } {
@@ -420,6 +527,7 @@ export class MapRoom {
       if (msg.inventory !== undefined) conn.lastInventory = msg.inventory;
       if (typeof msg.thirdPerson === 'boolean') conn.thirdPerson = msg.thirdPerson;
       p.updatedAt = Date.now();
+      this.expandBoundsForPlayer(p.x, p.z);
     } else if (msg.type === 'save_game') {
       void this.handleSaveGame(conn, msg.state as Record<string, unknown> | undefined);
     } else if (msg.type === 'attack_entity') {
@@ -722,6 +830,8 @@ export class MapRoom {
     this.mapState.savedAt = Date.now();
     this.mapState.paused = this.paused;
     this.mapState.world.blocks = blocks;
+    this.mapState.world.bounds = { ...this.bounds };
+    this.mapState.world.expandedChunks = this.expandedChunks;
     this.mapState.torches = torches;
     this.mapState.doorOwners = doorOwners;
     this.mapState.entities = entities;

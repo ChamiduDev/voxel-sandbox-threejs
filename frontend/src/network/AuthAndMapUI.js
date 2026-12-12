@@ -268,8 +268,17 @@ export class AuthAndMapUI {
       })
       .join('');
 
+    const ws = env.worldStats;
+    const mapSizeText = ws
+      ? `${(ws.widthBlocks / 1000).toFixed(2)} km × ${(ws.depthBlocks / 1000).toFixed(2)} km (${ws.widthBlocks} × ${ws.depthBlocks} blocks) · Y: ${(ws.minY / 1000).toFixed(1)}km to +${(ws.maxY / 1000).toFixed(1)}km${ws.expandedChunks > 0 ? ` · Expanded: +${ws.expandedChunks} chunks` : ''}`
+      : '8.19 km × 8.19 km · Y: -2.0km to +2.0km';
+
     this.bodyEl.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:10px;">
+        <div style="padding:7px 10px; background:#0f172a; border:1px solid #334155; border-radius:4px; font-size:12px;">
+          <div style="color:#94a3b8; font-size:11px;">MAP SIZE (ENDLESS)</div>
+          <div style="color:#38bdf8; font-weight:600; margin-top:2px;">${mapSizeText}</div>
+        </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <button id="adm-freeze-time" class="hud-btn">Time Freeze: ${env.timeFrozen ? 'ON' : 'OFF'}</button>
           <button id="adm-freeze-weather" class="hud-btn">Weather Freeze: ${env.weatherFrozen ? 'ON' : 'OFF'}</button>
@@ -282,6 +291,9 @@ export class AuthAndMapUI {
         <button id="adm-pause-server" class="hud-btn" style="border-color:${env.paused ? '#4ade80' : '#ef4444'}; color:${env.paused ? '#dcfce7' : '#fecaca'};">
           ${env.paused ? 'UNPAUSE SERVER' : 'PAUSE SERVER (Save &amp; Kick All)'}
         </button>
+        ${isOwner ? `<button id="adm-reset-world" class="hud-btn" style="border-color:#dc2626; background:rgba(127,29,29,0.55); color:#fecaca;">
+          DESTROY &amp; RECREATE WORLD (DB + Files)
+        </button>` : ''}
         <div style="font-size:12px; color:#94a3b8; margin-top:4px;">
           Players ${isOwner ? '(Owner can assign Admin role)' : '(View only)'}:
         </div>
@@ -316,6 +328,23 @@ export class AuthAndMapUI {
       env = updated;
       void this.showAdminMenu();
     });
+
+    const resetBtn = this.bodyEl.querySelector('#adm-reset-world');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', async () => {
+        if (!window.confirm('Destroy current world from DB and disk files and recreate a brand new world?')) return;
+        resetBtn.disabled = true;
+        resetBtn.textContent = 'RECREATING WORLD...';
+        try {
+          await this.gameClient.resetWorld();
+          void this.showAdminMenu();
+        } catch (err) {
+          this.setError(err.message);
+          resetBtn.disabled = false;
+          resetBtn.textContent = 'DESTROY & RECREATE WORLD (DB + Files)';
+        }
+      });
+    }
 
     this.bodyEl.querySelector('#adm-god-mode').addEventListener('click', () => {
       if (this.player && typeof this.player.toggleGodMode === 'function') {

@@ -36,7 +36,9 @@ export const TILES = {
   leaves_autumn:    [3, 4],
   door_bottom:      [4, 4],
   door_top:         [5, 4],
-  door_open:        [0, 5]
+  door_open:        [0, 5],
+  snow:             [1, 5],
+  terracotta:       [2, 5]
 };
 
 /* ------------------------------------------------------------------ */
@@ -460,6 +462,25 @@ function paintTile(ctx, name, gx, gy, rng) {
           } else {
             px(x, y, 130, 92, 52, 0.14);
           }
+        }
+      }
+      break;
+    }
+    case 'snow': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 18;
+          px(x, y, 240 + v, 246 + v, 255);
+        }
+      }
+      break;
+    }
+    case 'terracotta': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const band = Math.sin(y * 0.7) * 14;
+          const v = (R() - 0.5) * 20;
+          px(x, y, 182 + band + v, 96 + band * 0.6 + v, 64 + v * 0.5);
         }
       }
       break;

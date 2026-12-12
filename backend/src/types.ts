@@ -33,6 +33,8 @@ export interface MapJsonState {
     seed: number;
     blocks: Array<[number, number, number, number]>;
     berryTimers: Array<[string, number]>;
+    bounds?: { minCx: number; maxCx: number; minCz: number; maxCz: number };
+    expandedChunks?: number;
   };
   torches: Array<{ x: number; y: number; z: number; nx?: number; ny?: number; nz?: number }>;
   doorOwners?: Array<[string, string]>;

@@ -10,11 +10,13 @@ import { validateMapJson } from './validation.js';
 import {
   CHUNK_SIZE,
   CHUNKS_PER_AXIS,
+  MAX_Y,
+  MIN_Y,
   SPAWN_X,
   SPAWN_Z,
-  WORLD_HEIGHT,
   WORLD_SIZE,
-  generateChunk,
+  cubicChunkIndex,
+  generateCubicChunk,
   getSurfaceHeight,
 } from './terrain/TerrainGenerator.js';
 
@@ -81,6 +83,11 @@ async function verifyMapMembership(mapId: string, playerId: string): Promise<boo
 function resolveMapPath(mapId: string): string {
   const safeId = mapId.replace(/[^a-zA-Z0-9_-]/g, '');
   return path.join(dataDir, 'maps', `${safeId}.json`);
+}
+
+function resolveChunksDir(mapId: string): string {
+  const safeId = mapId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return path.join(dataDir, 'maps', `${safeId}_chunks`);
 }
 
 const app = express();
@@ -191,54 +198,96 @@ app.get('/maps/:mapId/chunks', requireAuth, async (req: AuthenticatedRequest, re
       if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
     }
 
-    const centerCx = Math.max(0, Math.min(CHUNKS_PER_AXIS - 1, Math.floor(Number(req.query.cx ?? SPAWN_X / CHUNK_SIZE))));
-    const centerCz = Math.max(0, Math.min(CHUNKS_PER_AXIS - 1, Math.floor(Number(req.query.cz ?? SPAWN_Z / CHUNK_SIZE))));
-    const radius = Math.max(0, Math.min(12, Math.floor(Number(req.query.radius ?? 9))));
+    const spawnSurface = getSurfaceHeight(seed, SPAWN_X, SPAWN_Z);
+    const centerCx = Math.floor(Number(req.query.cx ?? SPAWN_X / CHUNK_SIZE));
+    const centerCy = Math.floor(Number(req.query.cy ?? spawnSurface / CHUNK_SIZE));
+    const centerCz = Math.floor(Number(req.query.cz ?? SPAWN_Z / CHUNK_SIZE));
+    const radius = Math.max(0, Math.min(8, Math.floor(Number(req.query.radius ?? 5))));
+    const yRadius = Math.max(1, Math.min(6, Math.floor(Number(req.query.yRadius ?? 4))));
+    const minCy = Math.floor(MIN_Y / CHUNK_SIZE);
+    const maxCy = Math.floor((MAX_Y - 1) / CHUNK_SIZE);
 
-    // Index sparse modified blocks by "cx,cz" for O(1) lookup per chunk
+    // Index sparse modified blocks by "cx,cy,cz" for O(1) lookup per cubic chunk
     const modsByChunk = new Map<string, Array<[number, number, number, number]>>();
     for (const entry of modBlocks) {
       if (!Array.isArray(entry) || entry.length < 4) continue;
       const [bx, by, bz, type] = entry;
       const mcx = Math.floor(bx / CHUNK_SIZE);
+      const mcy = Math.floor(by / CHUNK_SIZE);
       const mcz = Math.floor(bz / CHUNK_SIZE);
-      if (Math.abs(mcx - centerCx) > radius || Math.abs(mcz - centerCz) > radius) continue;
-      const key = `${mcx},${mcz}`;
+      if (
+        Math.abs(mcx - centerCx) > radius ||
+        Math.abs(mcy - centerCy) > yRadius ||
+        Math.abs(mcz - centerCz) > radius
+      ) {
+        continue;
+      }
+      const key = `${mcx},${mcy},${mcz}`;
       let list = modsByChunk.get(key);
       if (!list) {
         list = [];
         modsByChunk.set(key, list);
       }
-      list.push([bx - mcx * CHUNK_SIZE, by, bz - mcz * CHUNK_SIZE, type]);
+      list.push([bx - mcx * CHUNK_SIZE, by - mcy * CHUNK_SIZE, bz - mcz * CHUNK_SIZE, type]);
     }
 
-    const chunks: Array<{ cx: number; cz: number; dataBase64: string }> = [];
+    const chunksDir = resolveChunksDir(mapId);
+    const chunks: Array<{ cx: number; cy: number; cz: number; dataBase64: string }> = [];
+
     for (let dz = -radius; dz <= radius; dz++) {
       for (let dx = -radius; dx <= radius; dx++) {
         const cx = centerCx + dx;
         const cz = centerCz + dz;
-        if (cx < 0 || cz < 0 || cx >= CHUNKS_PER_AXIS || cz >= CHUNKS_PER_AXIS) continue;
+        const isEdgeExpansion = cx < 0 || cz < 0 || cx >= CHUNKS_PER_AXIS || cz >= CHUNKS_PER_AXIS;
 
-        const data = generateChunk(seed, cx, cz);
-        const mods = modsByChunk.get(`${cx},${cz}`);
-        if (mods) {
-          for (const [lx, y, lz, type] of mods) {
-            if (lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE && y >= 0 && y < WORLD_HEIGHT) {
-              data[lx + lz * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE] = type;
+        for (let dy = -yRadius; dy <= yRadius; dy++) {
+          const cy = centerCy + dy;
+          if (cy < minCy || cy > maxCy) continue;
+
+          let data: Uint8Array | null = null;
+          if (isEdgeExpansion) {
+            const chunkPath = path.join(chunksDir, `${cx}_${cy}_${cz}.bin`);
+            try {
+              const buf = await fs.readFile(chunkPath);
+              if (buf.length === CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE) {
+                data = new Uint8Array(buf);
+              }
+            } catch {
+              // Not yet persisted on disk
+            }
+            if (!data) {
+              data = generateCubicChunk(seed, cx, cy, cz);
+              await fs.mkdir(chunksDir, { recursive: true });
+              await fs.writeFile(chunkPath, Buffer.from(data));
+            }
+          } else {
+            data = generateCubicChunk(seed, cx, cy, cz);
+          }
+
+          const mods = modsByChunk.get(`${cx},${cy},${cz}`);
+          if (mods) {
+            for (const [lx, ly, lz, type] of mods) {
+              if (
+                lx >= 0 && lx < CHUNK_SIZE &&
+                ly >= 0 && ly < CHUNK_SIZE &&
+                lz >= 0 && lz < CHUNK_SIZE
+              ) {
+                data[cubicChunkIndex(lx, ly, lz)] = type;
+              }
             }
           }
+          chunks.push({ cx, cy, cz, dataBase64: Buffer.from(data).toString('base64') });
         }
-        chunks.push({ cx, cz, dataBase64: Buffer.from(data).toString('base64') });
       }
     }
 
-    const spawnY = getSurfaceHeight(seed, SPAWN_X, SPAWN_Z);
     res.json({
       seed,
       worldSize: WORLD_SIZE,
       chunkSize: CHUNK_SIZE,
-      worldHeight: WORLD_HEIGHT,
-      spawn: { x: SPAWN_X + 0.5, y: spawnY + 1.4, z: SPAWN_Z + 0.5 },
+      minY: MIN_Y,
+      maxY: MAX_Y,
+      spawn: { x: SPAWN_X + 0.5, y: spawnSurface + 1.4, z: SPAWN_Z + 0.5 },
       chunks,
     });
   } catch (err) {

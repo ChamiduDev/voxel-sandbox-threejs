@@ -2,11 +2,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { EntityAnimState, LiveEntityState, LivePlayerState } from '../types.js';
 import {
   GRASS,
+  MAX_Y,
+  MIN_Y,
   TerrainQuery,
   WATER,
   WATER_LEVEL,
-  WORLD_HEIGHT,
-  WORLD_SIZE,
 } from '../world/TerrainQuery.js';
 
 export interface SimEntity extends LiveEntityState {
@@ -141,8 +141,8 @@ export class EntitySimulator {
       for (let attempt = 0; attempt < 25; attempt++) {
         const ang = Math.random() * Math.PI * 2;
         const dist = minDist + Math.random() * (maxDist - minDist);
-        const x = Math.max(4, Math.min(WORLD_SIZE - 5, Math.floor(px + Math.cos(ang) * dist) + 0.5));
-        const z = Math.max(4, Math.min(WORLD_SIZE - 5, Math.floor(pz + Math.sin(ang) * dist) + 0.5));
+        const x = Math.floor(px + Math.cos(ang) * dist) + 0.5;
+        const z = Math.floor(pz + Math.sin(ang) * dist) + 0.5;
         const bx = Math.floor(x);
         const bz = Math.floor(z);
 
@@ -160,7 +160,7 @@ export class EntitySimulator {
         if (groundY <= WATER_LEVEL + 0.5) continue;
 
         if (kind === 'bird') {
-          const flyY = Math.min(WORLD_HEIGHT - 4, groundY + 4 + Math.random() * 6);
+          const flyY = Math.min(MAX_Y - 4, groundY + 4 + Math.random() * 6);
           const ent = this.createEntity(kind, x, flyY, z, variant);
           ent.homeY = groundY;
           entities.set(ent.id, ent);
@@ -297,8 +297,6 @@ export class EntitySimulator {
     const px = e.x + dirX * probeDist;
     const pz = e.z + dirZ * probeDist;
 
-    if (px < 3 || pz < 3 || px >= WORLD_SIZE - 3 || pz >= WORLD_SIZE - 3) return true;
-
     const baseFeetY = Math.floor(e.y);
     // Check if 2+ blocks high obstacle blocks us (can't step up 1 block)
     const blockedAtFeet = this.collidesAt(px, e.y + 0.1, pz, spec.width * 0.8, spec.height);
@@ -368,10 +366,8 @@ export class EntitySimulator {
     e.onGround = false;
     this.moveAxisWithStep(e, 'y', e.vy * dt, spec.width, spec.height);
 
-    e.x = Math.max(2, Math.min(WORLD_SIZE - 2, e.x));
-    e.z = Math.max(2, Math.min(WORLD_SIZE - 2, e.z));
-    if (e.y < 1) {
-      e.y = 1.02;
+    if (e.y < MIN_Y + 2) {
+      e.y = MIN_Y + 2.02;
       e.vy = 0;
       e.onGround = true;
     }
@@ -389,17 +385,17 @@ export class EntitySimulator {
       e.vy = (perchY - e.y) * 2.5;
     } else {
       e.state = 'fly';
-      const targetFlyY = Math.min(WORLD_HEIGHT - 3, groundY + 5.5 + Math.sin(e.stateTimer * 1.5) * 2.0);
+      const targetFlyY = Math.min(MAX_Y - 3, groundY + 5.5 + Math.sin(e.stateTimer * 1.5) * 2.0);
       e.vy = (targetFlyY - e.y) * 2.0;
     }
 
     const nx = e.x + e.vx * dt;
     const nz = e.z + e.vz * dt;
-    const ny = Math.max(groundY, Math.min(WORLD_HEIGHT - 2, e.y + e.vy * dt));
+    const ny = Math.max(groundY, Math.min(MAX_Y - 2, e.y + e.vy * dt));
     if (!this.collidesAt(nx, ny, nz, 0.4, 0.4)) {
-      e.x = Math.max(2, Math.min(WORLD_SIZE - 2, nx));
+      e.x = nx;
       e.y = ny;
-      e.z = Math.max(2, Math.min(WORLD_SIZE - 2, nz));
+      e.z = nz;
     } else {
       e.targetYaw += Math.PI * 0.75;
       e.vx = -Math.sin(e.targetYaw) * 2.5;
@@ -415,8 +411,8 @@ export class EntitySimulator {
     const bz = Math.floor(nz);
 
     if (this.terrain.isWater(bx, Math.floor(e.y), bz) && !this.terrain.isSolid(bx, Math.floor(e.y), bz)) {
-      e.x = Math.max(2, Math.min(WORLD_SIZE - 2, nx));
-      e.z = Math.max(2, Math.min(WORLD_SIZE - 2, nz));
+      e.x = nx;
+      e.z = nz;
     } else {
       e.targetYaw += Math.PI * 0.75 + (Math.random() - 0.5);
       e.vx = -Math.sin(e.targetYaw) * 1.4;

@@ -5,8 +5,10 @@ import { TILES, ATLAS_GRID, createBlockAtlas, mulberry32 } from './Textures.js';
 /*  Constants                                                         */
 /* ------------------------------------------------------------------ */
 export const CHUNK_SIZE = 16;
-export const WORLD_SIZE = 48;      // 3 x 3 chunks
+export const WORLD_SIZE = 48;      // 3 x 3 chunks (local singleplayer)
 export const WORLD_HEIGHT = 48;
+export const MIN_Y = -2048;
+export const MAX_Y = 2048;
 export const WATER_LEVEL = 15;
 
 /* Block IDs */
@@ -37,6 +39,8 @@ export const DOOR_BOTTOM = 23;
 export const DOOR_TOP = 24;
 export const DOOR_BOTTOM_OPEN = 25;
 export const DOOR_TOP_OPEN = 26;
+export const SNOW = 27;
+export const TERRACOTTA = 28;
 
 export function isDoorBlock(type) {
   return type === DOOR_BOTTOM || type === DOOR_TOP || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN;
@@ -68,7 +72,9 @@ export const BLOCK_DEFS = {
   [DOOR_BOTTOM]:      { name: 'Wooden Door',      top: 'planks',           side: 'door_bottom',      bottom: 'planks',           hardness: 1.20, solid: true,  opaque: false, color: 0x8b5a2b },
   [DOOR_TOP]:         { name: 'Wooden Door',      top: 'planks',           side: 'door_top',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: false, color: 0x8b5a2b },
   [DOOR_BOTTOM_OPEN]: { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
-  [DOOR_TOP_OPEN]:    { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b }
+  [DOOR_TOP_OPEN]:    { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
+  [SNOW]:             { name: 'Snow',             top: 'snow',             side: 'snow',             bottom: 'snow',             hardness: 0.35, solid: true,  opaque: true,  color: 0xf0f6ff },
+  [TERRACOTTA]:       { name: 'Canyon Rock',      top: 'terracotta',       side: 'terracotta',       bottom: 'terracotta',       hardness: 1.40, solid: true,  opaque: true,  color: 0xb66040 }
 };
 
 /* ------------------------------------------------------------------ */
@@ -151,10 +157,13 @@ function fbm3(x, y, z, seed, octaves) {
 /*  Chunk                                                             */
 /* ------------------------------------------------------------------ */
 class Chunk {
-  constructor(cx, cz) {
+  constructor(cx, cz, cy = null) {
     this.cx = cx;
+    this.cy = cy;
     this.cz = cz;
-    this.data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+    this.isCubic = cy !== null;
+    this.height = this.isCubic ? CHUNK_SIZE : WORLD_HEIGHT;
+    this.data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * this.height);
     this.meshes = new Map();
   }
   index(x, y, z) {
@@ -202,11 +211,11 @@ export class World {
     }
   }
 
-  getChunk(cx, cz) {
-    if (cx < 0 || cz < 0 || cx >= this.chunksX || cz >= this.chunksZ) return null;
+  getChunk(cx, cz, cy = 0) {
     if (this.streamingMode) {
-      return this.streamingChunks.get(`${cx},${cz}`) || null;
+      return this.streamingChunks.get(`${cx},${cy},${cz}`) || null;
     }
+    if (cx < 0 || cz < 0 || cx >= this.chunksX || cz >= this.chunksZ) return null;
     return this.chunks[cz * this.chunksX + cx] || null;
   }
 
@@ -239,16 +248,16 @@ export class World {
     this.seed = seed | 0;
   }
 
-  hasStreamingChunk(cx, cz) {
-    return this.streamingChunks.has(`${cx},${cz}`);
+  hasStreamingChunk(cx, cy, cz) {
+    return this.streamingChunks.has(`${cx},${cy},${cz}`);
   }
 
-  setChunkData(cx, cz, uint8Data, immediate = false) {
+  setCubicChunkData(cx, cy, cz, uint8Data, immediate = false) {
     if (!this.streamingMode) return;
-    const key = `${cx},${cz}`;
+    const key = `${cx},${cy},${cz}`;
     let chunk = this.streamingChunks.get(key);
     if (!chunk) {
-      chunk = new Chunk(cx, cz);
+      chunk = new Chunk(cx, cz, cy);
       this.streamingChunks.set(key, chunk);
     }
     chunk.data.set(uint8Data);
@@ -259,10 +268,14 @@ export class World {
     }
   }
 
-  unloadFarChunks(centerCx, centerCz, keepRadius = 5) {
+  unloadFarChunks(centerCx, centerCy, centerCz, keepRadius = 6, keepYRadius = 5) {
     if (!this.streamingMode) return;
     for (const [key, chunk] of this.streamingChunks.entries()) {
-      if (Math.abs(chunk.cx - centerCx) > keepRadius || Math.abs(chunk.cz - centerCz) > keepRadius) {
+      if (
+        Math.abs(chunk.cx - centerCx) > keepRadius ||
+        Math.abs((chunk.cy ?? 0) - centerCy) > keepYRadius ||
+        Math.abs(chunk.cz - centerCz) > keepRadius
+      ) {
         for (const mesh of chunk.meshes.values()) {
           this.group.remove(mesh);
           if (mesh.dispose) mesh.dispose();
@@ -290,6 +303,19 @@ export class World {
 
   /* -------------------- public accessors -------------------- */
   getBlock(x, y, z) {
+    if (this.streamingMode) {
+      if (y < MIN_Y) return STONE;
+      if (y >= MAX_Y) return AIR;
+      const cx = Math.floor(x / CHUNK_SIZE);
+      const cy = Math.floor(y / CHUNK_SIZE);
+      const cz = Math.floor(z / CHUNK_SIZE);
+      const chunk = this.streamingChunks.get(`${cx},${cy},${cz}`);
+      if (!chunk) return AIR;
+      const lx = x - cx * CHUNK_SIZE;
+      const ly = y - cy * CHUNK_SIZE;
+      const lz = z - cz * CHUNK_SIZE;
+      return chunk.data[lx + lz * 16 + ly * 256];
+    }
     if (y < 0) return STONE;
     if (y >= WORLD_HEIGHT) return AIR;
     if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize) return AIR;
@@ -309,6 +335,34 @@ export class World {
   }
 
   setBlock(x, y, z, type, recordMod = true) {
+    if (this.streamingMode) {
+      if (y < MIN_Y || y >= MAX_Y) return false;
+      const cx = Math.floor(x / CHUNK_SIZE);
+      const cy = Math.floor(y / CHUNK_SIZE);
+      const cz = Math.floor(z / CHUNK_SIZE);
+      const chunk = this.streamingChunks.get(`${cx},${cy},${cz}`);
+      if (!chunk) return false;
+      const lx = x - cx * CHUNK_SIZE;
+      const ly = y - cy * CHUNK_SIZE;
+      const lz = z - cz * CHUNK_SIZE;
+      const idx = lx + lz * 16 + ly * 256;
+      if (chunk.data[idx] === type) return false;
+      chunk.data[idx] = type;
+      if (recordMod) {
+        const key = `${x},${y},${z}`;
+        this.modifiedBlocks.set(key, type);
+        if (type !== BERRY_BUSH_EMPTY) this.berryTimers.delete(key);
+        if (this.onBlockChange) this.onBlockChange(x, y, z, type);
+      }
+      this.dirtyChunks.add(`${cx},${cy},${cz}`);
+      if (lx === 0) this.dirtyChunks.add(`${cx - 1},${cy},${cz}`);
+      if (lx === 15) this.dirtyChunks.add(`${cx + 1},${cy},${cz}`);
+      if (ly === 0) this.dirtyChunks.add(`${cx},${cy - 1},${cz}`);
+      if (ly === 15) this.dirtyChunks.add(`${cx},${cy + 1},${cz}`);
+      if (lz === 0) this.dirtyChunks.add(`${cx},${cy},${cz - 1}`);
+      if (lz === 15) this.dirtyChunks.add(`${cx},${cy},${cz + 1}`);
+      return true;
+    }
     if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return false;
     const cx = x >> 4;
     const cz = z >> 4;
@@ -397,7 +451,16 @@ export class World {
     }
   }
 
-  getSurfaceHeight(x, z) {
+  getSurfaceHeight(x, z, nearY = null) {
+    if (this.streamingMode) {
+      const topY = nearY !== null ? Math.min(MAX_Y - 1, Math.floor(nearY) + 64) : 160;
+      const botY = nearY !== null ? Math.max(MIN_Y, Math.floor(nearY) - 64) : -128;
+      for (let y = topY; y >= botY; y--) {
+        const t = this.getBlock(x, y, z);
+        if (t !== AIR && t !== WATER && t !== BERRY_BUSH_RIPE && t !== BERRY_BUSH_EMPTY) return y;
+      }
+      return 0;
+    }
     for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
       const t = this.getBlock(x, y, z);
       if (t !== AIR && t !== WATER && t !== BERRY_BUSH_RIPE && t !== BERRY_BUSH_EMPTY) return y;
@@ -781,19 +844,22 @@ export class World {
 
     const buckets = new Map();
     const baseX = chunk.cx * CHUNK_SIZE;
+    const baseY = chunk.isCubic ? chunk.cy * CHUNK_SIZE : 0;
     const baseZ = chunk.cz * CHUNK_SIZE;
+    const height = chunk.height || WORLD_HEIGHT;
 
-    for (let y = 0; y < WORLD_HEIGHT; y++) {
+    for (let ly = 0; ly < height; ly++) {
+      const wy = baseY + ly;
       for (let z = 0; z < CHUNK_SIZE; z++) {
         for (let x = 0; x < CHUNK_SIZE; x++) {
-          const type = chunk.data[x + z * 16 + y * 256];
+          const type = chunk.data[x + z * 16 + ly * 256];
           if (type === AIR || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN) continue;
           const wx = baseX + x;
           const wz = baseZ + z;
-          if (!this.isVisible(wx, y, wz, type)) continue;
+          if (!this.isVisible(wx, wy, wz, type)) continue;
           let arr = buckets.get(type);
           if (!arr) { arr = []; buckets.set(type, arr); }
-          arr.push(wx + 0.5, y + 0.5, wz + 0.5);
+          arr.push(wx + 0.5, wy + 0.5, wz + 0.5);
         }
       }
     }

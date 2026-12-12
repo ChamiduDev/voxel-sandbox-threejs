@@ -409,11 +409,14 @@ export class Player {
       this.moveAxis('y', this.velocity.y * dt);
     }
 
-    // Keep inside world bounds
-    const maxBound = (this.world.worldSize || 48) - 0.35;
-    this.position.x = Math.max(0.35, Math.min(maxBound, this.position.x));
-    this.position.z = Math.max(0.35, Math.min(maxBound, this.position.z));
-    if (!this.godMode && this.position.y < -20) {
+    // Keep inside world bounds (endless horizontal in streaming mode; -2km to +2km vertical)
+    if (!this.world.streamingMode) {
+      const maxBound = (this.world.worldSize || 48) - 0.35;
+      this.position.x = Math.max(0.35, Math.min(maxBound, this.position.x));
+      this.position.z = Math.max(0.35, Math.min(maxBound, this.position.z));
+    }
+    const voidLimit = this.world.streamingMode ? -2080 : -20;
+    if (!this.godMode && this.position.y < voidLimit) {
       this.takeDamage(this.maxHp);
     }
 
