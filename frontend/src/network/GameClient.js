@@ -363,9 +363,16 @@ export class GameClient {
     this.lastStreamCy = startCy;
     this.lastStreamCz = startCz;
 
-    const initial = await this.fetchChunksAround(map.id, startCx, startCy, startCz, 3, 3);
+    const initial = await this.fetchChunksAround(map.id, startCx, startCy, startCz, 4, 3);
+    if (this.world.dirtyChunks) {
+      for (const key of this.world.dirtyChunks) {
+        const chunk = this.world.streamingChunks.get(key);
+        if (chunk) this.world.buildChunkMesh(chunk);
+      }
+      this.world.dirtyChunks.clear();
+    }
     if (saved) {
-      this.applySavedPlayerState(saved);
+      await this.applySavedPlayerState(saved);
     } else if (initial?.spawn) {
       this.player.setSpawn(initial.spawn.x, initial.spawn.y, initial.spawn.z);
     }
@@ -448,10 +455,7 @@ export class GameClient {
 
     if (msg.type === 'teleport') {
       if (typeof msg.x === 'number' && typeof msg.y === 'number' && typeof msg.z === 'number') {
-        this.player.position.set(msg.x, msg.y, msg.z);
-        this.player.velocity.set(0, 0, 0);
-        this.streamChunksAtPosition(msg.x, msg.z);
-        if (this.hud) this.hud.showToast(`Teleported to ${msg.x.toFixed(1)}, ${msg.y.toFixed(1)}, ${msg.z.toFixed(1)}`, 1.8);
+        void this.teleportSelf(msg.x, msg.y, msg.z);
       }
       return;
     }
@@ -513,7 +517,7 @@ export class GameClient {
         this.torchManager.load(msg.torches);
       }
       if (msg.savedState) {
-        this.applySavedPlayerState(msg.savedState);
+        void this.applySavedPlayerState(msg.savedState);
       }
       if (this.hud && typeof this.hud.setServerOwner === 'function') {
         this.hud.setServerOwner(ownerFlag);
@@ -682,32 +686,74 @@ export class GameClient {
     this.sendJson({ type: 'admin_teleport', targetPlayerId, x, y, z });
   }
 
-  teleportSelf(x, y, z) {
-    this.player.position.set(x, y, z);
+  async teleportSelf(x, y, z) {
+    if (this.world.streamingMode && this.currentMap) {
+      if (this.hud) this.hud.showToast('Loading terrain...', 1.2);
+      const cx = Math.floor(x / 16);
+      const cy = Math.floor(y / 16);
+      const cz = Math.floor(z / 16);
+      this.lastStreamCx = cx;
+      this.lastStreamCy = cy;
+      this.lastStreamCz = cz;
+      await this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 4, 3);
+      if (this.world.dirtyChunks) {
+        for (const key of this.world.dirtyChunks) {
+          const chunk = this.world.streamingChunks.get(key);
+          if (chunk) this.world.buildChunkMesh(chunk);
+        }
+        this.world.dirtyChunks.clear();
+      }
+      this.world.unloadFarChunks(cx, cy, cz, 7, 6);
+      void this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 6, 5);
+    }
+    const safeY = this.findSafeGroundY(x, y, z);
+    this.player.position.set(x, safeY, z);
     this.player.velocity.set(0, 0, 0);
-    this.streamChunksAtPosition(x, y, z);
-    if (this.hud) this.hud.showToast(`Teleported to ${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`, 1.6);
+    if (this.hud) this.hud.showToast(`Teleported to ${x.toFixed(1)}, ${safeY.toFixed(1)}, ${z.toFixed(1)}`, 1.6);
   }
 
-  streamChunksAtPosition(x, y, z) {
+  findSafeGroundY(x, y, z) {
+    const bx = Math.floor(x);
+    const bz = Math.floor(z);
+    const by = Math.floor(y);
+    if (!this.world.isSolid(bx, by, bz) && !this.world.isSolid(bx, by + 1, bz)) {
+      return y;
+    }
+    for (let dy = 1; dy <= 32; dy++) {
+      if (!this.world.isSolid(bx, by + dy, bz) && !this.world.isSolid(bx, by + dy + 1, bz)) {
+        return by + dy + 0.05;
+      }
+    }
+    return y;
+  }
+
+  async streamChunksAtPosition(x, y, z) {
     if (!this.world.streamingMode || !this.currentMap) return;
     const cx = Math.floor(x / 16);
     const cy = Math.floor(y / 16);
     const cz = Math.floor(z / 16);
-    if (cx === this.lastStreamCx && cy === this.lastStreamCy && cz === this.lastStreamCz) return;
+    if (
+      cx === this.lastStreamCx &&
+      cy === this.lastStreamCy &&
+      cz === this.lastStreamCz &&
+      this.world.hasStreamingChunk(cx, cy, cz)
+    ) {
+      return;
+    }
     this.lastStreamCx = cx;
     this.lastStreamCy = cy;
     this.lastStreamCz = cz;
-    void this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 6, 5).then((data) => {
-      if (data) this.world.unloadFarChunks(cx, cy, cz, 7, 6);
-    });
+    const data = await this.fetchChunksAround(this.currentMap.id, cx, cy, cz, 6, 5);
+    if (data) this.world.unloadFarChunks(cx, cy, cz, 7, 6);
   }
 
-  applySavedPlayerState(s) {
+  async applySavedPlayerState(s) {
     if (!s) return;
     if (typeof s.x === 'number' && typeof s.y === 'number' && typeof s.z === 'number') {
-      this.player.position.set(s.x, s.y, s.z);
-      this.streamChunksAtPosition(s.x, s.y, s.z);
+      await this.streamChunksAtPosition(s.x, s.y, s.z);
+      const safeY = this.findSafeGroundY(s.x, s.y, s.z);
+      this.player.setSpawn(s.x, safeY, s.z);
+      this.player.position.set(s.x, safeY, s.z);
     }
     if (typeof s.yaw === 'number') {
       this.player.yaw = s.yaw;

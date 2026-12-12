@@ -321,6 +321,17 @@ export class Player {
       return;
     }
 
+    if (this.world.streamingMode && !this.godMode) {
+      const cx = Math.floor(this.position.x / 16);
+      const cy = Math.floor(this.position.y / 16);
+      const cyFeet = Math.floor((this.position.y - 0.5) / 16);
+      const cz = Math.floor(this.position.z / 16);
+      if (!this.world.hasStreamingChunk(cx, cy, cz) || !this.world.hasStreamingChunk(cx, cyFeet, cz)) {
+        this.velocity.set(0, 0, 0);
+        return;
+      }
+    }
+
     const activeYaw = this.thirdPerson ? this.cameraYaw : this.yaw;
     this._forward.set(-Math.sin(activeYaw), 0, -Math.cos(activeYaw));
     this._right.set(Math.cos(activeYaw), 0, -Math.sin(activeYaw));

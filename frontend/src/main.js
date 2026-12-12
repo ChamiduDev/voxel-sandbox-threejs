@@ -293,8 +293,11 @@ player.onRespawn = (hp, maxHp) => {
   saveGame(false);
 };
 
-function handleRespawn() {
+async function handleRespawn() {
   if (!player.dead) return;
+  if (gameClient.connected) {
+    await gameClient.streamChunksAtPosition(player.spawnPoint.x, player.spawnPoint.y, player.spawnPoint.z);
+  }
   player.respawn();
   requestLock();
 }
