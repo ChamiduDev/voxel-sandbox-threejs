@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   AIR,
+  MIN_Y,
   WATER,
   GRASS,
   DIRT,
@@ -508,7 +509,8 @@ export class BlockInteraction {
   }
 
   breakBlock(t) {
-    if (t.y <= 0) return;
+    const minBreakY = this.world.streamingMode ? MIN_Y : 0;
+    if (t.y <= minBreakY) return;
     const def = BLOCK_DEFS[t.type];
     if (!def) return;
 
