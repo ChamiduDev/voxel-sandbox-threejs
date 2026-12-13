@@ -1070,14 +1070,14 @@ export class GameClient {
 
     // Held item mount attached to remote player's right hand (matches local third-person HeldItem)
     const heldMount = new THREE.Group();
-    heldMount.position.set(0.0, -0.52, -0.14);
-    heldMount.rotation.set(0.25, 0, 0);
+    heldMount.position.set(0.0, -0.54, -0.13);
+    heldMount.rotation.set(0, 0, 0);
     parts.rightArmPivot.add(heldMount);
 
     // Off-hand torch attached to remote player's left hand
     const leftTorch = this.itemMeshBuilder.buildTorchMesh();
-    leftTorch.position.set(0.0, -0.52, -0.14);
-    leftTorch.rotation.set(0.25, 0, 0);
+    leftTorch.position.set(0.0, -0.54, -0.15);
+    leftTorch.rotation.set(-0.45, 0, 0);
     leftTorch.visible = Boolean(p.leftHandTorch);
     parts.leftArmPivot.add(leftTorch);
 
@@ -1313,26 +1313,26 @@ export class GameClient {
           legSwing = Math.sin(rp.walkTime) * 0.75;
           rp.parts.leftLegPivot.rotation.x = legSwing;
           rp.parts.rightLegPivot.rotation.x = -legSwing;
-          rp.parts.leftArmPivot.rotation.x = rp.leftHandTorch ? -0.45 + legSwing * 0.25 : legSwing * 0.8;
+          rp.parts.leftArmPivot.rotation.x = rp.leftHandTorch ? 0.45 - legSwing * 0.25 : -legSwing * 0.8;
         } else {
           rp.walkTime += dt * 1.2;
           rp.parts.leftLegPivot.rotation.x = 0;
           rp.parts.rightLegPivot.rotation.x = 0;
-          rp.parts.leftArmPivot.rotation.x = rp.leftHandTorch ? -0.45 : 0;
+          rp.parts.leftArmPivot.rotation.x = rp.leftHandTorch ? 0.45 : 0;
           rp.parts.head.rotation.x = Math.sin(rp.walkTime * 0.5) * 0.03;
         }
 
         if (rp.eating) {
           rp.actionTime += dt * 16;
-          rp.parts.rightArmPivot.rotation.x = -1.35 + Math.sin(rp.actionTime) * 0.22;
-          rp.parts.rightArmPivot.rotation.z = 0.42;
+          rp.parts.rightArmPivot.rotation.x = 1.35 + Math.sin(rp.actionTime) * 0.22;
+          rp.parts.rightArmPivot.rotation.z = -0.38;
         } else if (rp.swinging) {
           rp.actionTime += dt * 18;
-          rp.parts.rightArmPivot.rotation.x = -1.1 + Math.sin(rp.actionTime) * 0.9;
-          rp.parts.rightArmPivot.rotation.z = -0.18;
+          rp.parts.rightArmPivot.rotation.x = 1.65 - Math.sin(rp.actionTime) * 1.35;
+          rp.parts.rightArmPivot.rotation.z = -0.15;
         } else {
           rp.actionTime = 0;
-          rp.parts.rightArmPivot.rotation.x = -0.35 - legSwing * 0.7;
+          rp.parts.rightArmPivot.rotation.x = 0.35 + legSwing * 0.65;
           rp.parts.rightArmPivot.rotation.z = 0;
         }
       }
