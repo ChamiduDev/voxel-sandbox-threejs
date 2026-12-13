@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TILES, ATLAS_GRID, createBlockAtlas, mulberry32 } from './Textures.js';
 import { GrassBlades } from './GrassBlades.js';
 import { StylizedWater } from './WaterMaterial.js';
-import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
+import { generateCubicChunk } from '../../engine/src/world/TerrainGenerator.js';
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                         */

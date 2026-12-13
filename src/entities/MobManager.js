@@ -14,7 +14,7 @@ import {
   createFoodTexture
 } from '../world/Textures.js';
 import { FOOD_APPLE, FOOD_RAW_MEAT, isFood } from '../items/Items.js';
-import { getEntityBlueprint } from '../../../engine/src/entities/EntityRegistry.js';
+import { getEntityBlueprint } from '../../engine/src/entities/EntityRegistry.js';
 import { animateRegisteredModel, buildRegisteredModel } from './ModelRegistry.js';
 
 const GRAVITY = 26;
