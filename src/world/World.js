@@ -8,8 +8,10 @@ import { generateCubicChunk } from '../../engine/src/world/TerrainGenerator.js';
 /*  Constants                                                         */
 /* ------------------------------------------------------------------ */
 export const CHUNK_SIZE = 16;
-export const WORLD_SIZE = 48;      // 3 x 3 chunks (local singleplayer)
+export const WORLD_SIZE = 96;      // 6 x 6 chunks (local singleplayer)
 export const WORLD_HEIGHT = 48;
+export const MANSION_ORIGIN = { x: 56, z: 56 };
+export const MANSION_SIZE = { w: 15, d: 13 };
 export const MIN_Y = -2048;
 export const MAX_Y = 2048;
 export const WATER_LEVEL = 15;
@@ -44,6 +46,8 @@ export const DOOR_BOTTOM_OPEN = 25;
 export const DOOR_TOP_OPEN = 26;
 export const SNOW = 27;
 export const TERRACOTTA = 28;
+export const WOOD_WINDOW = 29;
+export const GLASS_WINDOW = 30;
 
 export function isDoorBlock(type) {
   return type === DOOR_BOTTOM || type === DOOR_TOP || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN;
@@ -77,7 +81,9 @@ export const BLOCK_DEFS = {
   [DOOR_BOTTOM_OPEN]: { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
   [DOOR_TOP_OPEN]:    { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
   [SNOW]:             { name: 'Snow',             top: 'snow',             side: 'snow',             bottom: 'snow',             hardness: 0.35, solid: true,  opaque: true,  color: 0xf0f6ff },
-  [TERRACOTTA]:       { name: 'Canyon Rock',      top: 'terracotta',       side: 'terracotta',       bottom: 'terracotta',       hardness: 1.40, solid: true,  opaque: true,  color: 0xb66040 }
+  [TERRACOTTA]:       { name: 'Canyon Rock',      top: 'terracotta',       side: 'terracotta',       bottom: 'terracotta',       hardness: 1.40, solid: true,  opaque: true,  color: 0xb66040 },
+  [WOOD_WINDOW]:      { name: 'Wooden Window',    top: 'planks',           side: 'wood_window',      bottom: 'planks',           hardness: 0.65, solid: true,  opaque: false, color: 0xa88254 },
+  [GLASS_WINDOW]:     { name: 'Glass Window',     top: 'glass_window',     side: 'glass_window',     bottom: 'glass_window',     hardness: 0.40, solid: true,  opaque: false, color: 0xc8ebff }
 };
 
 /* ------------------------------------------------------------------ */
@@ -507,6 +513,23 @@ export class World {
   }
 
   /**
+   * Finds a guaranteed safe surface Y with 2 blocks of non-solid headroom at (x, z).
+   */
+  getSafeSpawnY(x, z) {
+    const bx = Math.max(1, Math.min((this.worldSize || WORLD_SIZE) - 2, Math.floor(x)));
+    const bz = Math.max(1, Math.min((this.worldSize || WORLD_SIZE) - 2, Math.floor(z)));
+    const surfaceY = this.getSurfaceHeight(bx, bz);
+    let y = Math.max(1, surfaceY + 1);
+    while (y < WORLD_HEIGHT - 2) {
+      if (!this.isSolid(bx, y, bz) && !this.isSolid(bx, y + 1, bz)) {
+        return y + 0.1;
+      }
+      y++;
+    }
+    return Math.max(1, surfaceY + 1.4);
+  }
+
+  /**
    * Returns true if there is any solid block above the given position
    * up to the top of the world (underground cave or under a roof/shelter).
    */
@@ -658,6 +681,8 @@ export class World {
     this.treePositions = [];
     for (let z = 2; z < WORLD_SIZE - 2; z++) {
       for (let x = 2; x < WORLD_SIZE - 2; x++) {
+        if (x >= MANSION_ORIGIN.x - 3 && x <= MANSION_ORIGIN.x + MANSION_SIZE.w + 3 &&
+            z >= MANSION_ORIGIN.z - 3 && z <= MANSION_ORIGIN.z + MANSION_SIZE.d + 3) continue;
         const h = heights[z * WORLD_SIZE + x];
         if (h <= WATER_LEVEL + 1) continue;
         if (this.getRaw(x, h, z) !== GRASS) continue;
@@ -687,8 +712,10 @@ export class World {
     const bushPositions = [];
     for (let z = 2; z < WORLD_SIZE - 2; z++) {
       for (let x = 2; x < WORLD_SIZE - 2; x++) {
-        // Keep immediate spawn tile clear
+        // Keep immediate spawn tile and mansion footprint clear
         if (Math.abs(x - 24) <= 1 && Math.abs(z - 24) <= 1) continue;
+        if (x >= MANSION_ORIGIN.x - 2 && x <= MANSION_ORIGIN.x + MANSION_SIZE.w + 2 &&
+            z >= MANSION_ORIGIN.z - 2 && z <= MANSION_ORIGIN.z + MANSION_SIZE.d + 2) continue;
         const h = heights[z * WORLD_SIZE + x];
         if (h <= WATER_LEVEL + 1 || h + 1 >= WORLD_HEIGHT) continue;
         if (this.getRaw(x, h, z) !== GRASS) continue;
@@ -708,9 +735,133 @@ export class World {
       }
     }
 
-    /* ---------- Ruins ---------- */
+    /* ---------- Ruins & Mansion ---------- */
     this.buildRuin(9, 34);
     this.buildRuin(37, 12);
+    this.buildRuin(80, 22);
+    this.buildMansion(MANSION_ORIGIN.x, MANSION_ORIGIN.z);
+  }
+
+  buildMansion(ox, oz) {
+    const W = MANSION_SIZE.w;
+    const D = MANSION_SIZE.d;
+    const centerGround = this.getSurfaceHeight(ox + Math.floor(W / 2), oz + Math.floor(D / 2));
+    const baseY = Math.max(WATER_LEVEL + 2, Math.min(WORLD_HEIGHT - 16, centerGround));
+
+    // Clear air volume above terrace & build cobblestone foundation
+    for (let dz = -2; dz <= D + 1; dz++) {
+      for (let dx = -2; dx <= W + 1; dx++) {
+        const wx = ox + dx;
+        const wz = oz + dz;
+        const isTerrace = dx >= -1 && dx <= W && dz >= -1 && dz <= D;
+        if (isTerrace) {
+          for (let y = Math.max(1, baseY - 6); y <= baseY; y++) {
+            this.setRaw(wx, y, wz, y === baseY && dx >= 1 && dx <= W - 2 && dz >= 1 && dz <= D - 2 ? PLANKS : COBBLESTONE);
+          }
+        }
+        for (let y = baseY + 1; y < WORLD_HEIGHT; y++) {
+          this.setRaw(wx, y, wz, AIR);
+        }
+      }
+    }
+
+    // Ground floor walls (y = baseY + 1 .. baseY + 4)
+    for (let dy = 1; dy <= 4; dy++) {
+      const y = baseY + dy;
+      for (let dz = 0; dz < D; dz++) {
+        for (let dx = 0; dx < W; dx++) {
+          const isEdge = dx === 0 || dx === W - 1 || dz === 0 || dz === D - 1;
+          if (!isEdge) continue;
+          const isCorner = (dx === 0 || dx === W - 1) && (dz === 0 || dz === D - 1);
+          this.setRaw(ox + dx, y, oz + dz, isCorner ? WOOD : dy === 1 ? COBBLESTONE : PLANKS);
+        }
+      }
+    }
+
+    // Ground floor windows
+    const frontBackWinX = [3, 4, 10, 11];
+    for (const dx of frontBackWinX) {
+      this.setRaw(ox + dx, baseY + 2, oz, WOOD_WINDOW);
+      this.setRaw(ox + dx, baseY + 3, oz, GLASS_WINDOW);
+      this.setRaw(ox + dx, baseY + 2, oz + D - 1, WOOD_WINDOW);
+      this.setRaw(ox + dx, baseY + 3, oz + D - 1, GLASS_WINDOW);
+    }
+    const sideWinZ = [3, 4, 8, 9];
+    for (const dz of sideWinZ) {
+      this.setRaw(ox, baseY + 2, oz + dz, GLASS_WINDOW);
+      this.setRaw(ox, baseY + 3, oz + dz, WOOD_WINDOW);
+      this.setRaw(ox + W - 1, baseY + 2, oz + dz, GLASS_WINDOW);
+      this.setRaw(ox + W - 1, baseY + 3, oz + dz, WOOD_WINDOW);
+    }
+
+    // Front entrance door + porch steps
+    const doorX = ox + Math.floor(W / 2);
+    this.setRaw(doorX, baseY + 1, oz, DOOR_BOTTOM);
+    this.setRaw(doorX, baseY + 2, oz, DOOR_TOP);
+    this.setRaw(doorX - 1, baseY, oz - 1, COBBLESTONE);
+    this.setRaw(doorX, baseY, oz - 1, COBBLESTONE);
+    this.setRaw(doorX + 1, baseY, oz - 1, COBBLESTONE);
+
+    // Interior staircase to 2nd floor
+    for (let s = 0; s < 4; s++) {
+      this.setRaw(ox + 10 + s, baseY + 1 + s, oz + D - 3, PLANKS);
+      this.setRaw(ox + 10 + s, baseY + 1 + s, oz + D - 2, PLANKS);
+    }
+
+    // Second floor deck & walls (y = baseY + 5 .. baseY + 8)
+    for (let dz = 0; dz < D; dz++) {
+      for (let dx = 0; dx < W; dx++) {
+        const isStairGap = dz >= D - 3 && dz <= D - 2 && dx >= 10 && dx <= 13;
+        if (!isStairGap) {
+          this.setRaw(ox + dx, baseY + 5, oz + dz, PLANKS);
+        }
+      }
+    }
+    for (let dy = 6; dy <= 8; dy++) {
+      const y = baseY + dy;
+      for (let dz = 0; dz < D; dz++) {
+        for (let dx = 0; dx < W; dx++) {
+          const isEdge = dx === 0 || dx === W - 1 || dz === 0 || dz === D - 1;
+          if (!isEdge) continue;
+          const isCorner = (dx === 0 || dx === W - 1) && (dz === 0 || dz === D - 1);
+          this.setRaw(ox + dx, y, oz + dz, isCorner ? WOOD : PLANKS);
+        }
+      }
+    }
+
+    // Second floor windows & front balcony
+    for (const dx of frontBackWinX) {
+      this.setRaw(ox + dx, baseY + 7, oz, GLASS_WINDOW);
+      this.setRaw(ox + dx, baseY + 7, oz + D - 1, GLASS_WINDOW);
+    }
+    for (const dz of sideWinZ) {
+      this.setRaw(ox, baseY + 7, oz + dz, GLASS_WINDOW);
+      this.setRaw(ox + W - 1, baseY + 7, oz + dz, GLASS_WINDOW);
+    }
+    for (let dx = 5; dx <= 9; dx++) {
+      this.setRaw(ox + dx, baseY + 5, oz - 1, PLANKS);
+      if (dx === 5 || dx === 9) {
+        this.setRaw(ox + dx, baseY + 6, oz - 1, WOOD);
+      }
+    }
+    this.setRaw(doorX, baseY + 6, oz, DOOR_BOTTOM);
+    this.setRaw(doorX, baseY + 7, oz, DOOR_TOP);
+
+    // Pitched gable roof (y = baseY + 9 .. baseY + 12)
+    for (let step = 0; step <= 4; step++) {
+      const y = baseY + 9 + step;
+      if (y >= WORLD_HEIGHT) break;
+      const zMin = step;
+      const zMax = D - 1 - step;
+      if (zMin > zMax) break;
+      for (let dx = 0; dx < W; dx++) {
+        for (let dz = zMin; dz <= zMax; dz++) {
+          if (dz === zMin || dz === zMax || step === 4) {
+            this.setRaw(ox + dx, y, oz + dz, WOOD);
+          }
+        }
+      }
+    }
   }
 
   buildTree(x, y, z, forest, treeType) {
@@ -838,7 +989,15 @@ export class World {
     let mat;
     if (type === WATER) {
       mat = this.stylizedWater.material;
-    } else if (type === GLASS || type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY) {
+    } else if (type === GLASS || type === WOOD_WINDOW || type === GLASS_WINDOW) {
+      mat = new THREE.MeshLambertMaterial({
+        map: this.atlas.texture,
+        transparent: true,
+        alphaTest: 0.05,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+    } else if (type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY) {
       mat = new THREE.MeshLambertMaterial({
         map: this.atlas.texture,
         transparent: false,

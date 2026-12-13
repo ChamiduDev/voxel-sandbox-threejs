@@ -1,4 +1,4 @@
-import { WOOD, COAL_ORE, PLANKS, COBBLESTONE } from '../world/World.js';
+import { WOOD, COAL_ORE, PLANKS, COBBLESTONE, SAND, GLASS, WOOD_WINDOW, GLASS_WINDOW } from '../world/World.js';
 
 export const TOOL_PICKAXE = 'tool_pickaxe';
 export const TOOL_HOE = 'tool_hoe';
@@ -69,8 +69,38 @@ export const CRAFTING_RECIPES = [
     ingredients: [
       { item: PLANKS, count: 6 }
     ],
-    output: { item: ITEM_DOOR, count: 1 },
-    note: '2-block tall door (protected by owner)'
+    output: { item: ITEM_DOOR, count: 2 },
+    note: '2-block tall door (Right-Click to open/close)'
+  },
+  {
+    id: 'craft_glass',
+    title: 'Glass Block',
+    ingredients: [
+      { item: SAND, count: 2 },
+      { item: COAL_ORE, count: 1 }
+    ],
+    output: { item: GLASS, count: 4 },
+    note: 'Smelted transparent glass block'
+  },
+  {
+    id: 'craft_wood_window',
+    title: 'Wooden Window',
+    ingredients: [
+      { item: PLANKS, count: 4 },
+      { item: ITEM_STICK, count: 1 }
+    ],
+    output: { item: WOOD_WINDOW, count: 2 },
+    note: 'Framed wooden window for houses'
+  },
+  {
+    id: 'craft_glass_window',
+    title: 'Transparent Glass Window',
+    ingredients: [
+      { item: PLANKS, count: 2 },
+      { item: GLASS, count: 2 }
+    ],
+    output: { item: GLASS_WINDOW, count: 4 },
+    note: 'Clear transparent window pane'
   },
   {
     id: 'craft_stone_pickaxe',

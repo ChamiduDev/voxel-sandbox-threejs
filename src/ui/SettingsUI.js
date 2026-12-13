@@ -1,10 +1,10 @@
 import { getTouchSensitivity, setTouchSensitivity } from './TouchControls.js';
 
 export class SettingsUI {
-  constructor({ gameClient, resources, hud }) {
-    this.gameClient = gameClient;
+  constructor({ resources, hud, onMuteChange = null }) {
     this.resources = resources;
     this.hud = hud;
+    this.onMuteChange = onMuteChange;
     this.isOpen = false;
 
     this.overlay = document.createElement('div');
@@ -43,12 +43,19 @@ export class SettingsUI {
   render() {
     const vols = this.resources.getVolumes();
     const touchSensPct = Math.round(getTouchSensitivity() * 100);
+    const muted = Boolean(vols.muted);
     this.panel.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <h3 style="margin:0;font-size:18px;letter-spacing:0.5px;">SETTINGS</h3>
         <button id="settings-close-x" style="background:#2a3444;color:#fff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;">Close</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:rgba(255,255,255,0.05);border-radius:8px;">
+          <span style="font-size:13px;font-weight:600;">Game Audio</span>
+          <button id="settings-mute-btn" style="padding:5px 12px;border:1px solid ${muted ? '#f87171' : '#4ade80'};border-radius:6px;background:${muted ? 'rgba(248,113,113,0.18)' : 'rgba(74,222,128,0.18)'};color:${muted ? '#fecaca' : '#bbf7d0'};font-weight:700;cursor:pointer;">
+            ${muted ? 'MUTED (Click to Unmute)' : 'SOUND ON (Click to Mute)'}
+          </button>
+        </div>
         <div>
           <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;">
             <span>Touch Look Sensitivity</span>
@@ -91,6 +98,13 @@ export class SettingsUI {
     const valMaster = this.panel.querySelector('#val-master');
     const valSfx = this.panel.querySelector('#val-sfx');
     const valMusic = this.panel.querySelector('#val-music');
+    const muteBtn = this.panel.querySelector('#settings-mute-btn');
+
+    muteBtn.addEventListener('click', () => {
+      const nextMuted = this.resources.toggleMute();
+      if (this.onMuteChange) this.onMuteChange(nextMuted);
+      this.render();
+    });
 
     slTouchSens.addEventListener('input', () => {
       valTouchSens.textContent = `${slTouchSens.value}%`;
@@ -115,16 +129,9 @@ export class SettingsUI {
     slMusic.addEventListener('input', applyLive);
 
     this.panel.querySelector('#settings-close-x').addEventListener('click', () => this.close());
-    this.panel.querySelector('#settings-save-btn').addEventListener('click', async () => {
-      const next = applyLive();
-      try {
-        if (this.gameClient?.token) {
-          await this.gameClient.savePlayerSettings(next);
-        }
-        this.hud?.showToast('Settings saved', 1.6);
-      } catch {
-        this.hud?.showToast('Saved locally (DB sync failed)', 2.0);
-      }
+    this.panel.querySelector('#settings-save-btn').addEventListener('click', () => {
+      applyLive();
+      this.hud?.showToast('Settings saved', 1.6);
       this.close();
     });
   }

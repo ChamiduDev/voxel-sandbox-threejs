@@ -58,6 +58,11 @@ export class SaveManager {
 
       if (data.world) {
         this.world.applySavedState(data.world);
+        if (typeof this.world.getSafeSpawnY === 'function') {
+          const sx = this.player.spawnPoint.x || 24.5;
+          const sz = this.player.spawnPoint.z || 24.5;
+          this.player.spawnPoint.set(sx, this.world.getSafeSpawnY(sx, sz), sz);
+        }
       }
 
       if (this.torchManager && Array.isArray(data.torches)) {

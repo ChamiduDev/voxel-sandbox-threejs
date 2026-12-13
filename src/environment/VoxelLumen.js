@@ -3,6 +3,8 @@ import {
   AIR,
   WATER,
   GLASS,
+  WOOD_WINDOW,
+  GLASS_WINDOW,
   BERRY_BUSH_RIPE,
   BERRY_BUSH_EMPTY,
   DOOR_BOTTOM_OPEN,
@@ -57,6 +59,8 @@ export class VoxelLumen {
       type === AIR ||
       type === WATER ||
       type === GLASS ||
+      type === WOOD_WINDOW ||
+      type === GLASS_WINDOW ||
       type === BERRY_BUSH_RIPE ||
       type === BERRY_BUSH_EMPTY ||
       type === DOOR_BOTTOM_OPEN ||

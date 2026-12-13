@@ -8,7 +8,9 @@ import {
   BLOCK_DEFS,
   COBBLESTONE,
   WOOD,
-  PLANKS
+  PLANKS,
+  WOOD_WINDOW,
+  GLASS_WINDOW
 } from '../world/World.js';
 import {
   TOOL_PICKAXE,
@@ -147,6 +149,9 @@ export class HUD {
     this.inventory.set(COBBLESTONE, 16);
     this.inventory.set(PLANKS, 16);
     this.inventory.set(WOOD, 8);
+    this.inventory.set(ITEM_DOOR, 2);
+    this.inventory.set(WOOD_WINDOW, 4);
+    this.inventory.set(GLASS_WINDOW, 4);
 
     this.hotbarSlots[2] = ITEM_TORCH;
     this.hotbarSlots[3] = COBBLESTONE;
@@ -277,7 +282,7 @@ export class HUD {
   /*  Inventory operations                                              */
   /* ------------------------------------------------------------------ */
   isInfiniteItem(type) {
-    return INFINITE_STARTER_TOOLS.has(type) || (this.isServerOwner && type === ITEM_DOOR);
+    return INFINITE_STARTER_TOOLS.has(type);
   }
 
   setServerOwner(enabled) {

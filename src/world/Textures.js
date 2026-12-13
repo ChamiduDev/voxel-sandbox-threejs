@@ -38,7 +38,9 @@ export const TILES = {
   door_top:         [5, 4],
   door_open:        [0, 5],
   snow:             [1, 5],
-  terracotta:       [2, 5]
+  terracotta:       [2, 5],
+  wood_window:      [3, 5],
+  glass_window:     [4, 5]
 };
 
 /* ------------------------------------------------------------------ */
@@ -261,11 +263,16 @@ function paintTile(ctx, name, gx, gy, rng) {
     }
     case 'glass': {
       clear();
+      for (let y = 1; y < 15; y++) {
+        for (let x = 1; x < 15; x++) {
+          px(x, y, 185, 228, 255, 0.32);
+        }
+      }
       for (let i = 0; i < 16; i++) {
-        px(i, 0, 214, 236, 255, 0.9);
-        px(i, 15, 214, 236, 255, 0.9);
-        px(0, i, 214, 236, 255, 0.9);
-        px(15, i, 214, 236, 255, 0.9);
+        px(i, 0, 214, 236, 255, 0.92);
+        px(i, 15, 214, 236, 255, 0.92);
+        px(0, i, 214, 236, 255, 0.92);
+        px(15, i, 214, 236, 255, 0.92);
       }
       px(3, 4, 255, 255, 255, 0.95);
       px(4, 3, 255, 255, 255, 0.95);
@@ -274,6 +281,45 @@ function paintTile(ctx, name, gx, gy, rng) {
       px(10, 11, 255, 255, 255, 0.9);
       px(11, 10, 255, 255, 255, 0.9);
       px(11, 11, 255, 255, 255, 0.9);
+      break;
+    }
+    case 'wood_window': {
+      clear();
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const outer = x < 2 || x >= 14 || y < 2 || y >= 14;
+          const cross = x === 7 || x === 8 || y === 7 || y === 8;
+          if (outer || cross) {
+            const shade = (x + y) % 3 === 0 ? -12 : 4;
+            px(x, y, 138 + shade, 96 + shade, 54 + shade);
+          } else {
+            px(x, y, 175, 220, 245, 0.24);
+          }
+        }
+      }
+      px(4, 4, 255, 255, 255, 0.75);
+      px(10, 10, 255, 255, 255, 0.75);
+      break;
+    }
+    case 'glass_window': {
+      clear();
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const frame = x === 0 || x === 15 || y === 0 || y === 15;
+          if (frame) {
+            px(x, y, 92, 110, 128, 0.95);
+          } else {
+            px(x, y, 195, 238, 255, 0.28);
+          }
+        }
+      }
+      // Diagonal glass shine
+      for (let i = 3; i <= 6; i++) {
+        px(i, 7 - (i - 3), 255, 255, 255, 0.85);
+      }
+      for (let i = 9; i <= 12; i++) {
+        px(i, 13 - (i - 9), 255, 255, 255, 0.75);
+      }
       break;
     }
     case 'water': {

@@ -154,8 +154,6 @@ export class BlockInteraction {
     this.meleeRange = 4.2;
     this.target = null;
     this.mobTarget = null;
-    this.playerTarget = null;
-    this.gameClient = null;
     this.targetKey = '';
     this.breakKey = '';
     this.leftDown = false;
@@ -276,8 +274,6 @@ export class BlockInteraction {
   reset() {
     this.target = null;
     this.mobTarget = null;
-    this.playerTarget = null;
-    this.gameClient = null;
     this.targetKey = '';
     this.leftDown = false;
     this.leftJustPressed = false;
@@ -322,11 +318,8 @@ export class BlockInteraction {
     this.mobTarget = this.mobManager
       ? this.mobManager.raycastMob(this._origin, this._dir, maxMelee)
       : null;
-    this.playerTarget = (!this.mobTarget && this.gameClient && this.gameClient.connected)
-      ? this.gameClient.raycastRemotePlayer(this._origin, this._dir, maxMelee)
-      : null;
 
-    if (this.target && !this.mobTarget && !this.playerTarget) {
+    if (this.target && !this.mobTarget) {
       const t = this.target;
       this.targetKey = `${t.x},${t.y},${t.z}`;
       this.highlight.visible = true;
@@ -401,16 +394,16 @@ export class BlockInteraction {
   /*  Melee combat against Sheep & Monsters                             */
   /* ------------------------------------------------------------------ */
   handleCombat() {
-    if (!this.mobTarget && !this.playerTarget) return false;
+    if (!this.mobTarget) return false;
     if (!this.leftDown && !this.leftJustPressed) return false;
 
     if (this.attackCooldown <= 0) {
       const selected = this.hud.getSelectedItem();
       const damage =
         selected === TOOL_STONE_PICKAXE ? 7 :
-        selected === TOOL_PICKAXE ? 5 :
-        selected === TOOL_STONE_HOE ? 5 :
-        selected === TOOL_HOE ? 4 : 3;
+          selected === TOOL_PICKAXE ? 5 :
+            selected === TOOL_STONE_HOE ? 5 :
+              selected === TOOL_HOE ? 4 : 3;
 
       this._knock.set(this._dir.x, 0, this._dir.z);
       const len = Math.hypot(this._knock.x, this._knock.z);
@@ -421,10 +414,6 @@ export class BlockInteraction {
 
       if (this.mobTarget) {
         this.mobManager.damageMob(this.mobTarget.mob, damage, this._knock, this.particles);
-      } else if (this.playerTarget && this.gameClient) {
-        const pos = this.playerTarget.rp.mesh.position;
-        this.gameClient.attackPlayer(this.playerTarget.playerId, damage, this._knock);
-        this.particles.spawn(pos.x, pos.y + 1.0, pos.z, 0xdc2626, 8, 0.35, 0.55, 0.5);
       }
       this.player.swing();
       this.attackCooldown = 0.34;
@@ -567,7 +556,7 @@ export class BlockInteraction {
 
     const dropType =
       t.type === STONE ? COBBLESTONE :
-      t.type === FARMLAND ? DIRT : t.type;
+        t.type === FARMLAND ? DIRT : t.type;
 
     this.hud.addItem(dropType, 1);
     this.particles.spawn(t.x, t.y, t.z, def.color, 16);
@@ -705,8 +694,8 @@ export class BlockInteraction {
     const pMaxZ = this.player.position.z + hw;
 
     if (px + 1 > pMinX && px < pMaxX &&
-        py + 1 > pMinY && py < pMaxY &&
-        pz + 1 > pMinZ && pz < pMaxZ) {
+      py + 1 > pMinY && py < pMaxY &&
+      pz + 1 > pMinZ && pz < pMaxZ) {
       return;
     }
 

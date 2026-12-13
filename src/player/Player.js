@@ -218,6 +218,10 @@ export class Player {
     this.hp = this.maxHp;
     this.invulnTimer = 1.5;
     this.velocity.set(0, 0, 0);
+    if (typeof this.world?.getSafeSpawnY === 'function') {
+      const safeY = this.world.getSafeSpawnY(this.spawnPoint.x, this.spawnPoint.z);
+      this.spawnPoint.y = safeY;
+    }
     this.position.copy(this.spawnPoint);
     this.swingTimer = 0;
     this.eatTimer = 0;
