@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import { TILES, ATLAS_GRID, createBlockAtlas, mulberry32 } from './Textures.js';
+import { GrassBlades } from './GrassBlades.js';
+import { StylizedWater } from './WaterMaterial.js';
+import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                         */
 /* ------------------------------------------------------------------ */
 export const CHUNK_SIZE = 16;
-export const WORLD_SIZE = 48;      // 3 x 3 chunks
+export const WORLD_SIZE = 48;      // 3 x 3 chunks (local singleplayer)
 export const WORLD_HEIGHT = 48;
+export const MIN_Y = -2048;
+export const MAX_Y = 2048;
 export const WATER_LEVEL = 15;
 
 /* Block IDs */
@@ -33,6 +38,16 @@ export const PINE_LEAVES = 19;
 export const BIRCH_WOOD = 20;
 export const BIRCH_LEAVES = 21;
 export const AUTUMN_LEAVES = 22;
+export const DOOR_BOTTOM = 23;
+export const DOOR_TOP = 24;
+export const DOOR_BOTTOM_OPEN = 25;
+export const DOOR_TOP_OPEN = 26;
+export const SNOW = 27;
+export const TERRACOTTA = 28;
+
+export function isDoorBlock(type) {
+  return type === DOOR_BOTTOM || type === DOOR_TOP || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN;
+}
 
 export const BLOCK_DEFS = {
   [GRASS]:            { name: 'Grass Block',      top: 'grass_top',        side: 'grass_side',       bottom: 'dirt',             hardness: 0.55, solid: true,  opaque: true,  color: 0x6aa84f },
@@ -56,7 +71,13 @@ export const BLOCK_DEFS = {
   [PINE_LEAVES]:      { name: 'Pine Leaves',      top: 'leaves_pine',      side: 'leaves_pine',      bottom: 'leaves_pine',      hardness: 0.25, solid: true,  opaque: true,  color: 0x22421a },
   [BIRCH_WOOD]:       { name: 'Birch Log',        top: 'log_birch_top',    side: 'log_birch_side',   bottom: 'log_birch_top',    hardness: 1.00, solid: true,  opaque: true,  color: 0xcccccc },
   [BIRCH_LEAVES]:     { name: 'Birch Leaves',     top: 'leaves_birch',     side: 'leaves_birch',     bottom: 'leaves_birch',     hardness: 0.25, solid: true,  opaque: true,  color: 0x5a8f3c },
-  [AUTUMN_LEAVES]:    { name: 'Autumn Leaves',    top: 'leaves_autumn',    side: 'leaves_autumn',    bottom: 'leaves_autumn',    hardness: 0.25, solid: true,  opaque: true,  color: 0xbf6a24 }
+  [AUTUMN_LEAVES]:    { name: 'Autumn Leaves',    top: 'leaves_autumn',    side: 'leaves_autumn',    bottom: 'leaves_autumn',    hardness: 0.25, solid: true,  opaque: true,  color: 0xbf6a24 },
+  [DOOR_BOTTOM]:      { name: 'Wooden Door',      top: 'planks',           side: 'door_bottom',      bottom: 'planks',           hardness: 1.20, solid: true,  opaque: false, color: 0x8b5a2b },
+  [DOOR_TOP]:         { name: 'Wooden Door',      top: 'planks',           side: 'door_top',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: false, color: 0x8b5a2b },
+  [DOOR_BOTTOM_OPEN]: { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
+  [DOOR_TOP_OPEN]:    { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
+  [SNOW]:             { name: 'Snow',             top: 'snow',             side: 'snow',             bottom: 'snow',             hardness: 0.35, solid: true,  opaque: true,  color: 0xf0f6ff },
+  [TERRACOTTA]:       { name: 'Canyon Rock',      top: 'terracotta',       side: 'terracotta',       bottom: 'terracotta',       hardness: 1.40, solid: true,  opaque: true,  color: 0xb66040 }
 };
 
 /* ------------------------------------------------------------------ */
@@ -139,10 +160,13 @@ function fbm3(x, y, z, seed, octaves) {
 /*  Chunk                                                             */
 /* ------------------------------------------------------------------ */
 class Chunk {
-  constructor(cx, cz) {
+  constructor(cx, cz, cy = null) {
     this.cx = cx;
+    this.cy = cy;
     this.cz = cz;
-    this.data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+    this.isCubic = cy !== null;
+    this.height = this.isCubic ? CHUNK_SIZE : WORLD_HEIGHT;
+    this.data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * this.height);
     this.meshes = new Map();
   }
   index(x, y, z) {
@@ -160,18 +184,24 @@ export class World {
     this.group.name = 'voxel-world';
     scene.add(this.group);
 
-    this.chunksX = WORLD_SIZE / CHUNK_SIZE;
-    this.chunksZ = WORLD_SIZE / CHUNK_SIZE;
+    this.worldSize = WORLD_SIZE;
+    this.chunksX = this.worldSize / CHUNK_SIZE;
+    this.chunksZ = this.worldSize / CHUNK_SIZE;
+    this.streamingMode = false;
+    this.streamingChunks = new Map();
     this.chunks = [];
     this.dirtyChunks = new Set();
     this.modifiedBlocks = new Map();
     this.berryTimers = new Map();
+    this.doorOwners = new Map();
     this.treePositions = [];
     this.seed = 0;
 
     this.atlas = createBlockAtlas();
     this.geometryCache = new Map();
     this.materialCache = new Map();
+    this.grassBlades = new GrassBlades();
+    this.stylizedWater = new StylizedWater();
 
     for (let cz = 0; cz < this.chunksZ; cz++) {
       for (let cx = 0; cx < this.chunksX; cx++) {
@@ -186,31 +216,149 @@ export class World {
     }
   }
 
+  getChunk(cx, cz, cy = 0) {
+    if (this.streamingMode) {
+      return this.streamingChunks.get(`${cx},${cy},${cz}`) || null;
+    }
+    if (cx < 0 || cz < 0 || cx >= this.chunksX || cz >= this.chunksZ) return null;
+    return this.chunks[cz * this.chunksX + cx] || null;
+  }
+
+  enableStreamingMode(worldSize = 8192, seed = 0) {
+    for (const chunk of this.chunks) {
+      for (const mesh of chunk.meshes.values()) {
+        this.group.remove(mesh);
+        if (mesh.dispose) mesh.dispose();
+      }
+      chunk.meshes.clear();
+    }
+    for (const chunk of this.streamingChunks.values()) {
+      for (const mesh of chunk.meshes.values()) {
+        this.group.remove(mesh);
+        if (mesh.dispose) mesh.dispose();
+      }
+      chunk.meshes.clear();
+    }
+    this.chunks = [];
+    this.streamingChunks.clear();
+    this.dirtyChunks.clear();
+    this.modifiedBlocks.clear();
+    this.berryTimers.clear();
+    this.doorOwners.clear();
+
+    this.streamingMode = true;
+    this.worldSize = worldSize;
+    this.chunksX = Math.floor(worldSize / CHUNK_SIZE);
+    this.chunksZ = Math.floor(worldSize / CHUNK_SIZE);
+    this.seed = seed | 0;
+  }
+
+  hasStreamingChunk(cx, cy, cz) {
+    return this.streamingChunks.has(`${cx},${cy},${cz}`);
+  }
+
+  setCubicChunkData(cx, cy, cz, uint8Data, immediate = false) {
+    if (!this.streamingMode) return;
+    const key = `${cx},${cy},${cz}`;
+    let chunk = this.streamingChunks.get(key);
+    if (!chunk) {
+      chunk = new Chunk(cx, cz, cy);
+      this.streamingChunks.set(key, chunk);
+    }
+    chunk.data.set(uint8Data);
+    if (immediate) {
+      this.buildChunkMesh(chunk);
+    } else {
+      this.dirtyChunks.add(key);
+    }
+  }
+
+  /**
+   * Generates missing cubic chunks locally on the client from `this.seed`
+   * and overlays sparse modified voxels streamed from the backend.
+   */
+  generateStreamingChunksAround(centerCx, centerCy, centerCz, radius = 6, yRadius = 5, deltas = []) {
+    if (!this.streamingMode) return;
+    const minCy = Math.floor(MIN_Y / CHUNK_SIZE);
+    const maxCy = Math.floor((MAX_Y - 1) / CHUNK_SIZE);
+
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = centerCx + dx;
+        const cz = centerCz + dz;
+        for (let dy = -yRadius; dy <= yRadius; dy++) {
+          const cy = centerCy + dy;
+          if (cy < minCy || cy > maxCy) continue;
+          const key = `${cx},${cy},${cz}`;
+          if (this.streamingChunks.has(key)) continue;
+          const data = generateCubicChunk(this.seed, cx, cy, cz);
+          this.setCubicChunkData(cx, cy, cz, data, false);
+        }
+      }
+    }
+
+    if (Array.isArray(deltas) && deltas.length > 0) {
+      for (const entry of deltas) {
+        if (!Array.isArray(entry) || entry.length < 4) continue;
+        const [bx, by, bz, type] = entry;
+        this.setBlock(bx, by, bz, type, false);
+      }
+    }
+  }
+
+  unloadFarChunks(centerCx, centerCy, centerCz, keepRadius = 6, keepYRadius = 5) {
+    if (!this.streamingMode) return;
+    for (const [key, chunk] of this.streamingChunks.entries()) {
+      if (
+        Math.abs(chunk.cx - centerCx) > keepRadius ||
+        Math.abs((chunk.cy ?? 0) - centerCy) > keepYRadius ||
+        Math.abs(chunk.cz - centerCz) > keepRadius
+      ) {
+        for (const mesh of chunk.meshes.values()) {
+          this.group.remove(mesh);
+          if (mesh.dispose) mesh.dispose();
+        }
+        chunk.meshes.clear();
+        this.streamingChunks.delete(key);
+      }
+    }
+  }
+
   /* -------------------- raw storage (no dirty flag) -------------------- */
   getRaw(x, y, z) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= WORLD_HEIGHT) return AIR;
-    const cx = x >> 4;
-    const cz = z >> 4;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return AIR;
+    const chunk = this.getChunk(x >> 4, z >> 4);
+    if (!chunk) return AIR;
     return chunk.data[(x & 15) + (z & 15) * 16 + y * 256];
   }
 
   setRaw(x, y, z, type) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= WORLD_HEIGHT) return;
-    const cx = x >> 4;
-    const cz = z >> 4;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return;
+    const chunk = this.getChunk(x >> 4, z >> 4);
+    if (!chunk) return;
     chunk.data[(x & 15) + (z & 15) * 16 + y * 256] = type;
   }
 
   /* -------------------- public accessors -------------------- */
   getBlock(x, y, z) {
+    if (this.streamingMode) {
+      if (y < MIN_Y) return STONE;
+      if (y >= MAX_Y) return AIR;
+      const cx = Math.floor(x / CHUNK_SIZE);
+      const cy = Math.floor(y / CHUNK_SIZE);
+      const cz = Math.floor(z / CHUNK_SIZE);
+      const chunk = this.streamingChunks.get(`${cx},${cy},${cz}`);
+      if (!chunk) return AIR;
+      const lx = x - cx * CHUNK_SIZE;
+      const ly = y - cy * CHUNK_SIZE;
+      const lz = z - cz * CHUNK_SIZE;
+      return chunk.data[lx + lz * 16 + ly * 256];
+    }
     if (y < 0) return STONE;
     if (y >= WORLD_HEIGHT) return AIR;
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return AIR;
-    const cx = x >> 4;
-    const cz = z >> 4;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize) return AIR;
+    const chunk = this.getChunk(x >> 4, z >> 4);
+    if (!chunk) return AIR;
     return chunk.data[(x & 15) + (z & 15) * 16 + y * 256];
   }
 
@@ -225,12 +373,41 @@ export class World {
   }
 
   setBlock(x, y, z, type, recordMod = true) {
-    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE || y < 0 || y >= WORLD_HEIGHT) return false;
+    if (this.streamingMode) {
+      if (y < MIN_Y || y >= MAX_Y) return false;
+      const cx = Math.floor(x / CHUNK_SIZE);
+      const cy = Math.floor(y / CHUNK_SIZE);
+      const cz = Math.floor(z / CHUNK_SIZE);
+      const chunk = this.streamingChunks.get(`${cx},${cy},${cz}`);
+      if (!chunk) return false;
+      const lx = x - cx * CHUNK_SIZE;
+      const ly = y - cy * CHUNK_SIZE;
+      const lz = z - cz * CHUNK_SIZE;
+      const idx = lx + lz * 16 + ly * 256;
+      if (chunk.data[idx] === type) return false;
+      chunk.data[idx] = type;
+      if (recordMod) {
+        const key = `${x},${y},${z}`;
+        this.modifiedBlocks.set(key, type);
+        if (type !== BERRY_BUSH_EMPTY) this.berryTimers.delete(key);
+        if (this.onBlockChange) this.onBlockChange(x, y, z, type);
+      }
+      this.dirtyChunks.add(`${cx},${cy},${cz}`);
+      if (lx === 0) this.dirtyChunks.add(`${cx - 1},${cy},${cz}`);
+      if (lx === 15) this.dirtyChunks.add(`${cx + 1},${cy},${cz}`);
+      if (ly === 0) this.dirtyChunks.add(`${cx},${cy - 1},${cz}`);
+      if (ly === 15) this.dirtyChunks.add(`${cx},${cy + 1},${cz}`);
+      if (lz === 0) this.dirtyChunks.add(`${cx},${cy},${cz - 1}`);
+      if (lz === 15) this.dirtyChunks.add(`${cx},${cy},${cz + 1}`);
+      return true;
+    }
+    if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return false;
     const cx = x >> 4;
     const cz = z >> 4;
     const lx = x & 15;
     const lz = z & 15;
-    const chunk = this.chunks[cz * this.chunksX + cx];
+    const chunk = this.getChunk(cx, cz);
+    if (!chunk) return false;
     const idx = lx + lz * 16 + y * 256;
     if (chunk.data[idx] === type) return false;
     chunk.data[idx] = type;
@@ -247,7 +424,52 @@ export class World {
     if (lx === 15) this.markDirty(cx + 1, cz);
     if (lz === 0) this.markDirty(cx, cz - 1);
     if (lz === 15) this.markDirty(cx, cz + 1);
+
+    // If a block was mined adjacent to or below water, flood water into the empty space at the same level
+    if (type === AIR && recordMod && y <= WATER_LEVEL) {
+      const hasWaterNeighbor =
+        this.getBlock(x + 1, y, z) === WATER ||
+        this.getBlock(x - 1, y, z) === WATER ||
+        this.getBlock(x, y, z + 1) === WATER ||
+        this.getBlock(x, y, z - 1) === WATER ||
+        this.getBlock(x, y + 1, z) === WATER;
+      if (hasWaterNeighbor) {
+        this.fillWaterFrom(x, y, z);
+      }
+    }
     return true;
+  }
+
+  fillWaterFrom(startX, startY, startZ, maxBlocks = 128) {
+    const queue = [[startX, startY, startZ]];
+    const visited = new Set([`${startX},${startY},${startZ}`]);
+    let filled = 0;
+
+    while (queue.length > 0 && filled < maxBlocks) {
+      const [wx, wy, wz] = queue.shift();
+      if (wy < 0 || wy > WATER_LEVEL) continue;
+      if (this.getBlock(wx, wy, wz) !== AIR) continue;
+
+      this.setBlock(wx, wy, wz, WATER, true);
+      filled++;
+
+      const neighbors = [
+        [wx + 1, wy, wz],
+        [wx - 1, wy, wz],
+        [wx, wy, wz + 1],
+        [wx, wy, wz - 1],
+        [wx, wy - 1, wz],
+      ];
+      for (const [nx, ny, nz] of neighbors) {
+        if (ny < 0 || ny > WATER_LEVEL) continue;
+        const k = `${nx},${ny},${nz}`;
+        if (visited.has(k)) continue;
+        visited.add(k);
+        if (this.getBlock(nx, ny, nz) === AIR) {
+          queue.push([nx, ny, nz]);
+        }
+      }
+    }
   }
 
   harvestBerryBush(x, y, z) {
@@ -260,10 +482,23 @@ export class World {
 
   markDirty(cx, cz) {
     if (cx < 0 || cz < 0 || cx >= this.chunksX || cz >= this.chunksZ) return;
-    this.dirtyChunks.add(cz * this.chunksX + cx);
+    if (this.streamingMode) {
+      this.dirtyChunks.add(`${cx},${cz}`);
+    } else {
+      this.dirtyChunks.add(cz * this.chunksX + cx);
+    }
   }
 
-  getSurfaceHeight(x, z) {
+  getSurfaceHeight(x, z, nearY = null) {
+    if (this.streamingMode) {
+      const topY = nearY !== null ? Math.min(MAX_Y - 1, Math.floor(nearY) + 64) : 160;
+      const botY = nearY !== null ? Math.max(MIN_Y, Math.floor(nearY) - 64) : -128;
+      for (let y = topY; y >= botY; y--) {
+        const t = this.getBlock(x, y, z);
+        if (t !== AIR && t !== WATER && t !== BERRY_BUSH_RIPE && t !== BERRY_BUSH_EMPTY) return y;
+      }
+      return 0;
+    }
     for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
       const t = this.getBlock(x, y, z);
       if (t !== AIR && t !== WATER && t !== BERRY_BUSH_RIPE && t !== BERRY_BUSH_EMPTY) return y;
@@ -301,13 +536,15 @@ export class World {
     for (const [key, timeLeft] of this.berryTimers) {
       berryTimers.push([key, Math.max(0.1, Number(timeLeft.toFixed(2)))]);
     }
-    return { seed: this.seed, blocks, berryTimers };
+    const doorOwners = Array.from(this.doorOwners.entries());
+    return { seed: this.seed, blocks, berryTimers, doorOwners };
   }
 
   reset(newSeed = 0) {
     this.seed = newSeed | 0;
     this.modifiedBlocks.clear();
     this.berryTimers.clear();
+    this.doorOwners.clear();
     this.dirtyChunks.clear();
     this.treePositions = [];
 
@@ -348,6 +585,14 @@ export class World {
         const [x, y, z] = key.split(',').map(Number);
         if (this.getBlock(x, y, z) === BERRY_BUSH_EMPTY && typeof timeLeft === 'number') {
           this.berryTimers.set(key, Math.max(0.1, timeLeft));
+        }
+      }
+    }
+    this.doorOwners.clear();
+    if (Array.isArray(data.doorOwners)) {
+      for (const [key, ownerId] of data.doorOwners) {
+        if (typeof key === 'string' && typeof ownerId === 'string') {
+          this.doorOwners.set(key, ownerId);
         }
       }
     }
@@ -592,13 +837,7 @@ export class World {
     if (this.materialCache.has(type)) return this.materialCache.get(type);
     let mat;
     if (type === WATER) {
-      mat = new THREE.MeshLambertMaterial({
-        map: this.atlas.texture,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-        side: THREE.DoubleSide
-      });
+      mat = this.stylizedWater.material;
     } else if (type === GLASS || type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY) {
       mat = new THREE.MeshLambertMaterial({
         map: this.atlas.texture,
@@ -636,20 +875,38 @@ export class World {
     chunk.meshes.clear();
 
     const buckets = new Map();
+    const grassTops = [];
+    const waterBlocks = [];
     const baseX = chunk.cx * CHUNK_SIZE;
+    const baseY = chunk.isCubic ? chunk.cy * CHUNK_SIZE : 0;
     const baseZ = chunk.cz * CHUNK_SIZE;
+    const height = chunk.height || WORLD_HEIGHT;
 
-    for (let y = 0; y < WORLD_HEIGHT; y++) {
+    for (let ly = 0; ly < height; ly++) {
+      const wy = baseY + ly;
       for (let z = 0; z < CHUNK_SIZE; z++) {
         for (let x = 0; x < CHUNK_SIZE; x++) {
-          const type = chunk.data[x + z * 16 + y * 256];
-          if (type === AIR) continue;
+          const type = chunk.data[x + z * 16 + ly * 256];
+          if (type === AIR || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN) continue;
           const wx = baseX + x;
           const wz = baseZ + z;
-          if (!this.isVisible(wx, y, wz, type)) continue;
+          if (!this.isVisible(wx, wy, wz, type)) continue;
+
+          if (type === WATER) {
+            waterBlocks.push(wx, wy, wz);
+            continue;
+          }
+
           let arr = buckets.get(type);
           if (!arr) { arr = []; buckets.set(type, arr); }
-          arr.push(wx + 0.5, y + 0.5, wz + 0.5);
+          arr.push(wx + 0.5, wy + 0.5, wz + 0.5);
+
+          if (type === GRASS) {
+            const above = this.getBlock(wx, wy + 1, wz);
+            if (!this.isOpaque(above) && above !== WATER) {
+              grassTops.push(wx, wy + 1, wz);
+            }
+          }
         }
       }
     }
@@ -676,9 +933,118 @@ export class World {
       this.group.add(mesh);
       chunk.meshes.set(type, mesh);
     }
+
+    if (grassTops.length > 0) {
+      const grassMesh = this.grassBlades.buildChunkMesh(grassTops);
+      if (grassMesh) {
+        this.group.add(grassMesh);
+        chunk.meshes.set('grass_blades', grassMesh);
+      }
+    }
+
+    if (waterBlocks.length > 0) {
+      const waterMesh = this.buildWaterMesh(waterBlocks);
+      if (waterMesh) {
+        this.group.add(waterMesh);
+        chunk.meshes.set(WATER, waterMesh);
+      }
+    }
+  }
+
+  /**
+   * Builds a single face-culled BufferGeometry mesh for all visible WATER
+   * blocks in a chunk so connected water blocks have no internal walls.
+   */
+  buildWaterMesh(waterBlocks) {
+    const positions = [];
+    const normals = [];
+    const indices = [];
+
+    const pushQuad = (
+      x0, y0, z0,
+      x1, y1, z1,
+      x2, y2, z2,
+      x3, y3, z3,
+      nx, ny, nz
+    ) => {
+      const base = positions.length / 3;
+      positions.push(
+        x0, y0, z0,
+        x1, y1, z1,
+        x2, y2, z2,
+        x3, y3, z3
+      );
+      normals.push(
+        nx, ny, nz,
+        nx, ny, nz,
+        nx, ny, nz,
+        nx, ny, nz
+      );
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+
+    const shouldEmit = (nx, ny, nz) => {
+      const nb = this.getBlock(nx, ny, nz);
+      return nb !== WATER && !this.isOpaque(nb);
+    };
+
+    for (let i = 0; i < waterBlocks.length; i += 3) {
+      const wx = waterBlocks[i];
+      const wy = waterBlocks[i + 1];
+      const wz = waterBlocks[i + 2];
+
+      if (shouldEmit(wx, wy + 1, wz)) {
+        const y = wy + 1;
+        pushQuad(wx, y, wz, wx, y, wz + 1, wx + 1, y, wz + 1, wx + 1, y, wz, 0, 1, 0);
+      }
+      if (shouldEmit(wx, wy - 1, wz)) {
+        const y = wy;
+        pushQuad(wx, y, wz, wx + 1, y, wz, wx + 1, y, wz + 1, wx, y, wz + 1, 0, -1, 0);
+      }
+      if (shouldEmit(wx + 1, wy, wz)) {
+        const x = wx + 1;
+        pushQuad(x, wy, wz + 1, x, wy, wz, x, wy + 1, wz, x, wy + 1, wz + 1, 1, 0, 0);
+      }
+      if (shouldEmit(wx - 1, wy, wz)) {
+        const x = wx;
+        pushQuad(x, wy, wz, x, wy, wz + 1, x, wy + 1, wz + 1, x, wy + 1, wz, -1, 0, 0);
+      }
+      if (shouldEmit(wx, wy, wz + 1)) {
+        const z = wz + 1;
+        pushQuad(wx, wy, z, wx + 1, wy, z, wx + 1, wy + 1, z, wx, wy + 1, z, 0, 0, 1);
+      }
+      if (shouldEmit(wx, wy, wz - 1)) {
+        const z = wz;
+        pushQuad(wx + 1, wy, z, wx, wy, z, wx, wy + 1, z, wx + 1, wy + 1, z, 0, 0, -1);
+      }
+    }
+
+    if (positions.length === 0) return null;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setIndex(indices);
+    geo.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geo, this.getMaterial(WATER));
+    mesh.frustumCulled = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.dispose = () => geo.dispose();
+    return mesh;
+  }
+
+  syncGrassEnvironment(sunLight, rainAmount = 0) {
+    this.grassBlades.syncEnvironment(sunLight, rainAmount);
+  }
+
+  triggerWaterRipple(x, z) {
+    this.stylizedWater.triggerRipple(x, z);
   }
 
   update(dt = 0) {
+    this.grassBlades.update(dt);
+    this.stylizedWater.update(dt);
     // Regrow harvested berry bushes after their timer finishes
     if (dt > 0 && this.berryTimers.size > 0) {
       for (const [key, remaining] of this.berryTimers) {
@@ -696,10 +1062,10 @@ export class World {
     }
 
     if (this.dirtyChunks.size === 0) return;
-    let budget = 3;
+    let budget = this.streamingMode ? 8 : 3;
     for (const key of this.dirtyChunks) {
       this.dirtyChunks.delete(key);
-      const chunk = this.chunks[key];
+      const chunk = this.streamingMode ? this.streamingChunks.get(key) : this.chunks[key];
       if (chunk) this.buildChunkMesh(chunk);
       if (--budget <= 0) break;
     }

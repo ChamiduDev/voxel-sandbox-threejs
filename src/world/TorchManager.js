@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AIR } from './World.js';
 
 const LIGHT_POOL_SIZE = 10;
+const REMOTE_HELD_LIGHT_POOL_SIZE = 6;
 const LIGHT_MAX_DIST = 22;
 const LIGHT_MAX_DIST_SQ = LIGHT_MAX_DIST * LIGHT_MAX_DIST;
 
@@ -16,6 +17,7 @@ export class TorchManager {
 
     this.torches = new Map(); // "x,y,z" -> { key, x, y, z, nx, ny, nz, mesh, flame, flamePos, phase }
     this.time = 0;
+    this.onTorchChange = null;
 
     /* Shared geometries & materials for 60 FPS */
     this.shaftGeo = new THREE.BoxGeometry(0.11, 0.56, 0.11);
@@ -40,8 +42,18 @@ export class TorchManager {
     this.heldLight.visible = false;
     scene.add(this.heldLight);
 
-    /* Reusable scratch list for nearest-torch selection (zero GC churn) */
+    /* Pooled PointLights for remote players carrying a torch */
+    this.remoteHeldLightPool = [];
+    for (let i = 0; i < REMOTE_HELD_LIGHT_POOL_SIZE; i++) {
+      const light = new THREE.PointLight(0xffba66, 0, 12, 1.6);
+      light.visible = false;
+      scene.add(light);
+      this.remoteHeldLightPool.push(light);
+    }
+
+    /* Reusable scratch lists for nearest-torch selection (zero GC churn) */
     this._nearest = [];
+    this._nearestRemote = [];
   }
 
   keyOf(x, y, z) {
@@ -64,8 +76,9 @@ export class TorchManager {
     return this.world.isSolid(sx, sy, sz);
   }
 
-  placeTorch(x, y, z, nx, ny, nz) {
-    if (!this.canPlaceAt(x, y, z, nx, ny, nz)) return false;
+  placeTorch(x, y, z, nx = 0, ny = 1, nz = 0, skipSupportCheck = false, silent = false) {
+    if (!skipSupportCheck && !this.canPlaceAt(x, y, z, nx, ny, nz)) return false;
+    if (this.hasTorchAt(x, y, z)) return false;
 
     const root = new THREE.Group();
 
@@ -119,15 +132,21 @@ export class TorchManager {
       flamePos,
       phase: Math.random() * Math.PI * 2
     });
+    if (!silent && this.onTorchChange) {
+      this.onTorchChange({ x, y, z, nx, ny, nz, action: 'add' });
+    }
     return true;
   }
 
-  removeTorchAt(x, y, z) {
+  removeTorchAt(x, y, z, silent = false) {
     const key = this.keyOf(x, y, z);
     const t = this.torches.get(key);
     if (!t) return false;
     this.group.remove(t.mesh);
     this.torches.delete(key);
+    if (!silent && this.onTorchChange) {
+      this.onTorchChange({ x, y, z, action: 'remove' });
+    }
     return true;
   }
 
@@ -149,6 +168,9 @@ export class TorchManager {
     for (const t of toDelete) {
       this.group.remove(t.mesh);
       this.torches.delete(t.key);
+      if (this.onTorchChange) {
+        this.onTorchChange({ x: t.x, y: t.y, z: t.z, action: 'remove' });
+      }
       removed++;
     }
     return removed;
@@ -162,6 +184,10 @@ export class TorchManager {
     for (let i = 0; i < this.lightPool.length; i++) {
       this.lightPool[i].intensity = 0;
       this.lightPool[i].visible = false;
+    }
+    for (let i = 0; i < this.remoteHeldLightPool.length; i++) {
+      this.remoteHeldLightPool[i].intensity = 0;
+      this.remoteHeldLightPool[i].visible = false;
     }
   }
 
@@ -177,16 +203,28 @@ export class TorchManager {
     this.clearAll();
     if (!Array.isArray(entries)) return;
     for (const e of entries) {
-      if (!Array.isArray(e) || e.length < 6) continue;
-      const [x, y, z, nx, ny, nz] = e;
-      this.placeTorch(x, y, z, nx, ny, nz);
+      if (Array.isArray(e) && e.length >= 3) {
+        const [x, y, z, nx = 0, ny = 1, nz = 0] = e;
+        this.placeTorch(x, y, z, nx, ny, nz, true, true);
+      } else if (e && typeof e === 'object' && typeof e.x === 'number') {
+        this.placeTorch(
+          e.x,
+          e.y,
+          e.z,
+          typeof e.nx === 'number' ? e.nx : 0,
+          typeof e.ny === 'number' ? e.ny : 1,
+          typeof e.nz === 'number' ? e.nz : 0,
+          true,
+          true
+        );
+      }
     }
   }
 
   /* ------------------------------------------------------------------ */
   /*  Per-frame flicker + dynamic pooled PointLight assignment          */
   /* ------------------------------------------------------------------ */
-  update(dt, playerPos, holdingTorch, playerDead) {
+  update(dt, playerPos, holdingTorch, playerDead, remoteTorchHolders = null) {
     this.time += dt;
 
     // 1. Held torch warm glow around the player
@@ -198,6 +236,41 @@ export class TorchManager {
     } else {
       this.heldLight.visible = false;
       this.heldLight.intensity = 0;
+    }
+
+    // 1b. Remote players carrying torches
+    const nearestRemote = this._nearestRemote;
+    nearestRemote.length = 0;
+    if (Array.isArray(remoteTorchHolders)) {
+      for (let i = 0; i < remoteTorchHolders.length; i++) {
+        const pos = remoteTorchHolders[i];
+        const dx = pos.x - playerPos.x;
+        const dy = pos.y - playerPos.y;
+        const dz = pos.z - playerPos.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq <= LIGHT_MAX_DIST_SQ) {
+          nearestRemote.push({ pos, distSq, idx: i });
+        }
+      }
+      if (nearestRemote.length > REMOTE_HELD_LIGHT_POOL_SIZE) {
+        nearestRemote.sort((a, b) => a.distSq - b.distSq);
+      }
+    }
+    const activeRemoteCount = Math.min(REMOTE_HELD_LIGHT_POOL_SIZE, nearestRemote.length);
+    for (let i = 0; i < REMOTE_HELD_LIGHT_POOL_SIZE; i++) {
+      const light = this.remoteHeldLightPool[i];
+      if (i < activeRemoteCount) {
+        const { pos, distSq, idx } = nearestRemote[i];
+        const dist = Math.sqrt(distSq);
+        const fade = Math.max(0, Math.min(1, 1 - (dist - 15) / (LIGHT_MAX_DIST - 15)));
+        const flicker = 1 + Math.sin(this.time * 11.5 + idx) * 0.07 + Math.sin(this.time * 23.1 + idx) * 0.04;
+        light.visible = true;
+        light.position.set(pos.x, pos.y + 1.48, pos.z);
+        light.intensity = 2.4 * fade * flicker;
+      } else {
+        light.visible = false;
+        light.intensity = 0;
+      }
     }
 
     // 2. Collect nearby placed torches & animate subtle flame flicker

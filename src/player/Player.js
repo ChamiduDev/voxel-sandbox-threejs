@@ -15,6 +15,8 @@ export class Player {
 
     this.yaw = 0;
     this.pitch = 0;
+    this.cameraYaw = 0;
+    this.cameraPitch = 0;
 
     this.width = 0.6;
     this.height = 1.8;
@@ -23,6 +25,9 @@ export class Player {
     this.onGround = false;
     this.inWater = false;
     this.thirdPerson = false;
+    this.godMode = false;
+    this.immuneMode = false;
+    this.leftHandTorch = false;
 
     /* Health & combat state */
     this.maxHp = 20;
@@ -50,7 +55,7 @@ export class Player {
     scene.add(this.model);
 
     /* Visible 3D held tool / block (attached to rightArmPivot + 1st-person camera) */
-    this.heldItem = new HeldItem(world, this.parts.rightArmPivot, camera, armTexture);
+    this.heldItem = new HeldItem(world, this.parts.rightArmPivot, camera, armTexture, this.parts.leftArmPivot);
 
     /* Scratch vectors to avoid per-frame allocations */
     this._forward = new THREE.Vector3();
@@ -85,9 +90,10 @@ export class Player {
     head.position.set(0, 1.55, 0);
     root.add(head);
 
+    const torsoMat = mkMat(tex.body);
     const torso = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 0.6, 0.26),
-      mkMat(tex.body)
+      torsoMat
     );
     torso.position.set(0, 1.0, 0);
     root.add(torso);
@@ -126,8 +132,23 @@ export class Player {
     rightLegPivot.add(rightLeg);
     root.add(rightLegPivot);
 
+    this.torsoMat = torsoMat;
+    this.legMat = legMat;
     this.parts = { head, torso, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot };
     return { root, armTexture: tex.arm };
+  }
+
+  applyCharacterConfig(cfg) {
+    if (!cfg) return;
+    if (this.torsoMat) {
+      this.torsoMat.color.set(cfg.shirtColor || '#ffffff');
+    }
+    if (this.legMat) {
+      this.legMat.color.set(cfg.pantsColor || '#ffffff');
+    }
+    if (this.model && typeof cfg.bodyScale === 'number' && cfg.bodyScale > 0) {
+      this.model.scale.setScalar(cfg.bodyScale);
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -138,8 +159,25 @@ export class Player {
     this.position.set(x, y, z);
   }
 
+  toggleGodMode() {
+    this.godMode = !this.godMode;
+    this.velocity.set(0, 0, 0);
+    return this.godMode;
+  }
+
+  toggleLeftHandTorch() {
+    this.leftHandTorch = !this.leftHandTorch;
+    this.heldItem.setLeftHandTorch(this.leftHandTorch);
+    return this.leftHandTorch;
+  }
+
+  toggleImmuneMode() {
+    this.immuneMode = !this.immuneMode;
+    return this.immuneMode;
+  }
+
   takeDamage(amount, knockbackDir = null) {
-    if (this.dead || this.invulnTimer > 0 || amount <= 0) return false;
+    if (this.godMode || this.immuneMode || this.dead || this.invulnTimer > 0 || amount <= 0) return false;
 
     this.hp = Math.max(0, this.hp - amount);
     this.invulnTimer = 0.85;
@@ -198,6 +236,8 @@ export class Player {
     this.velocity.set(0, 0, 0);
     this.yaw = 0;
     this.pitch = 0;
+    this.cameraYaw = 0;
+    this.cameraPitch = 0;
     this.thirdPerson = false;
     this.swingTimer = 0;
     this.eatTimer = 0;
@@ -281,18 +321,49 @@ export class Player {
       return;
     }
 
-    this._forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    this._right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    if (this.world.streamingMode && !this.godMode) {
+      const cx = Math.floor(this.position.x / 16);
+      const cy = Math.floor(this.position.y / 16);
+      const cyFeet = Math.floor((this.position.y - 0.5) / 16);
+      const cz = Math.floor(this.position.z / 16);
+      if (!this.world.hasStreamingChunk(cx, cy, cz) || !this.world.hasStreamingChunk(cx, cyFeet, cz)) {
+        this.velocity.set(0, 0, 0);
+        return;
+      }
+    }
 
-    let mx = 0, mz = 0;
-    if (input.forward) { mx += this._forward.x; mz += this._forward.z; }
-    if (input.back) { mx -= this._forward.x; mz -= this._forward.z; }
-    if (input.left) { mx -= this._right.x; mz -= this._right.z; }
-    if (input.right) { mx += this._right.x; mz += this._right.z; }
+    const activeYaw = this.thirdPerson ? this.cameraYaw : this.yaw;
+    this._forward.set(-Math.sin(activeYaw), 0, -Math.cos(activeYaw));
+    this._right.set(Math.cos(activeYaw), 0, -Math.sin(activeYaw));
+
+    const kbX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const kbY = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
+    const stickX = input.moveX || 0;
+    const stickY = input.moveY || 0;
+    const axisX = Math.abs(stickX) > 0.01 ? stickX : kbX;
+    const axisY = Math.abs(stickY) > 0.01 ? stickY : kbY;
+
+    let mx = this._forward.x * axisY + this._right.x * axisX;
+    let mz = this._forward.z * axisY + this._right.z * axisX;
 
     const len = Math.hypot(mx, mz);
-    this.moving = len > 0.001;
-    if (len > 0.001) { mx /= len; mz /= len; }
+    const moveScale = Math.min(1, Math.hypot(axisX, axisY));
+    this.moving = len > 0.001 && moveScale > 0.05;
+    if (len > 0.001) {
+      mx = (mx / len) * moveScale;
+      mz = (mz / len) * moveScale;
+      if (this.thirdPerson) {
+        const targetYaw = Math.atan2(-mx, -mz);
+        let diff = targetYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, dt * 14);
+      }
+    }
+    if (!this.thirdPerson) {
+      this.yaw = this.cameraYaw;
+      this.pitch = this.cameraPitch;
+    }
 
     // Water check (torso level)
     const feetBlock = this.world.getBlock(
@@ -302,41 +373,66 @@ export class Player {
     );
     this.inWater = feetBlock === WATER;
 
-    let speed = input.sprint && !this.inWater ? 7.2 : 4.5;
-    if (this.inWater) speed *= 0.62;
-    if (!this.onGround && !this.inWater) speed *= 0.92;
+    if (this.godMode) {
+      const flySpeed = input.sprint ? 16 : 10.5;
+      let vy = 0;
+      if (input.ascend) vy += flySpeed;
+      if (input.descend) vy -= flySpeed;
 
-    const targetVX = mx * speed;
-    const targetVZ = mz * speed;
-    const accel = this.onGround ? 22 : this.inWater ? 8 : 6;
-    const k = Math.min(1, accel * dt);
-
-    this.velocity.x += (targetVX - this.velocity.x) * k;
-    this.velocity.z += (targetVZ - this.velocity.z) * k;
-
-    if (this.inWater) {
-      this.velocity.y += 14 * dt;                       // buoyancy
-      this.velocity.y -= 9 * dt;                        // gravity
-      this.velocity.y = Math.max(-3.2, Math.min(3.2, this.velocity.y));
-      if (input.jump) this.velocity.y = 3.2;
+      this.velocity.set(mx * flySpeed, vy, mz * flySpeed);
+      this.position.x += this.velocity.x * dt;
+      this.position.y += this.velocity.y * dt;
+      this.position.z += this.velocity.z * dt;
+      this.onGround = false;
     } else {
-      this.velocity.y -= 30 * dt;
-      if (this.velocity.y < -55) this.velocity.y = -55;
-      if (input.jump && this.onGround) {
-        this.velocity.y = 9.2;
-        this.onGround = false;
+      let speed = input.sprint && !this.inWater ? 7.2 : 4.5;
+      if (this.inWater) speed *= 0.62;
+      if (!this.onGround && !this.inWater) speed *= 0.92;
+
+      const targetVX = mx * speed;
+      const targetVZ = mz * speed;
+      const accel = this.onGround ? 22 : this.inWater ? 8 : 6;
+      const k = Math.min(1, accel * dt);
+
+      this.velocity.x += (targetVX - this.velocity.x) * k;
+      this.velocity.z += (targetVZ - this.velocity.z) * k;
+
+      if (this.inWater) {
+        this.velocity.y += 14 * dt;                       // buoyancy
+        this.velocity.y -= 9 * dt;                        // gravity
+        this.velocity.y = Math.max(-3.2, Math.min(4.2, this.velocity.y));
+        if (input.jump) {
+          const headInWater = this.world.getBlock(
+            Math.floor(this.position.x),
+            Math.floor(this.position.y + 1.05),
+            Math.floor(this.position.z)
+          ) === WATER;
+          // At the water surface, give enough vertical boost to climb onto 1-block shoreline edges
+          this.velocity.y = headInWater ? 4.2 : 7.4;
+        }
+      } else {
+        this.velocity.y -= 30 * dt;
+        if (this.velocity.y < -55) this.velocity.y = -55;
+        if (input.jump && this.onGround) {
+          this.velocity.y = 9.2;
+          this.onGround = false;
+        }
       }
+
+      this.onGround = false;
+      this.moveAxis('x', this.velocity.x * dt);
+      this.moveAxis('z', this.velocity.z * dt);
+      this.moveAxis('y', this.velocity.y * dt);
     }
 
-    this.onGround = false;
-    this.moveAxis('x', this.velocity.x * dt);
-    this.moveAxis('z', this.velocity.z * dt);
-    this.moveAxis('y', this.velocity.y * dt);
-
-    // Keep inside world bounds
-    this.position.x = Math.max(0.35, Math.min(47.65, this.position.x));
-    this.position.z = Math.max(0.35, Math.min(47.65, this.position.z));
-    if (this.position.y < -20) {
+    // Keep inside world bounds (endless horizontal in streaming mode; -2km to +2km vertical)
+    if (!this.world.streamingMode) {
+      const maxBound = (this.world.worldSize || 48) - 0.35;
+      this.position.x = Math.max(0.35, Math.min(maxBound, this.position.x));
+      this.position.z = Math.max(0.35, Math.min(maxBound, this.position.z));
+    }
+    const voidLimit = this.world.streamingMode ? -2080 : -20;
+    if (!this.godMode && this.position.y < voidLimit) {
       this.takeDamage(this.maxHp);
     }
 
@@ -373,23 +469,23 @@ export class Player {
     leftLegPivot.rotation.x = legSwing;
     rightLegPivot.rotation.x = -legSwing;
 
-    // Right arm: eating or tool swing overrides walk swing
+    // Right arm: eating or tool swing overrides walk swing (positive X = forward toward -Z)
     if (this.eatTimer > 0) {
       const t = 1 - this.eatTimer / this.eatDuration;
       const munch = Math.sin(t * Math.PI * 6) * 0.22;
-      rightArmPivot.rotation.x = -1.35 + munch;
-      rightArmPivot.rotation.z = 0.42;
+      rightArmPivot.rotation.x = 1.35 + munch;
+      rightArmPivot.rotation.z = -0.38;
     } else if (this.swingTimer > 0) {
       const t = 1 - this.swingTimer / this.swingDuration;
-      rightArmPivot.rotation.x = -1.75 + Math.sin(t * Math.PI) * 1.45;
-      rightArmPivot.rotation.z = -0.18;
+      rightArmPivot.rotation.x = 1.65 - Math.sin(t * Math.PI) * 1.35;
+      rightArmPivot.rotation.z = -0.15;
     } else {
       // Slight forward hold pose when carrying a tool/block/food
-      rightArmPivot.rotation.x = -0.35 - legSwing * 0.7;
+      rightArmPivot.rotation.x = 0.35 + legSwing * 0.65;
       rightArmPivot.rotation.z = 0;
     }
 
-    leftArmPivot.rotation.x = legSwing * 0.8;
+    leftArmPivot.rotation.x = this.leftHandTorch ? 0.45 - legSwing * 0.25 : -legSwing * 0.8;
     leftArmPivot.rotation.z = 0;
 
     // Idle breathing
@@ -407,10 +503,12 @@ export class Player {
   /*  Camera                                                            */
   /* ------------------------------------------------------------------ */
   getLookDir(out) {
+    const yaw = this.thirdPerson ? this.cameraYaw : this.yaw;
+    const pitch = this.thirdPerson ? this.cameraPitch : this.pitch;
     out.set(
-      -Math.sin(this.yaw) * Math.cos(this.pitch),
-      Math.sin(this.pitch),
-      -Math.cos(this.yaw) * Math.cos(this.pitch)
+      -Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch)
     );
     return out;
   }
@@ -430,23 +528,31 @@ export class Player {
       const dir = this._dir;
       this.getLookDir(dir);
 
+      // Over-the-right-shoulder offset: keeps crosshair centered while placing player slightly left
+      const shoulderOffset = 0.65;
+      const rightX = Math.cos(this.cameraYaw) * shoulderOffset;
+      const rightZ = -Math.sin(this.cameraYaw) * shoulderOffset;
+      const targetX = eye.x + rightX;
+      const targetY = eye.y + 0.12;
+      const targetZ = eye.z + rightZ;
+
       let dist = 4.2;
       const step = 0.12;
       for (let d = 0.4; d <= 4.2; d += step) {
-        const px = eye.x - dir.x * d;
-        const py = eye.y - dir.y * d;
-        const pz = eye.z - dir.z * d;
+        const px = targetX - dir.x * d;
+        const py = targetY - dir.y * d;
+        const pz = targetZ - dir.z * d;
         const def = BLOCK_DEFS[this.world.getBlock(Math.floor(px), Math.floor(py), Math.floor(pz))];
         if (def && def.solid) { dist = Math.max(0.6, d - 0.25); break; }
         dist = d;
       }
 
       this.camera.position.set(
-        eye.x - dir.x * dist,
-        eye.y - dir.y * dist,
-        eye.z - dir.z * dist
+        targetX - dir.x * dist,
+        targetY - dir.y * dist,
+        targetZ - dir.z * dist
       );
-      this.camera.lookAt(eye);
+      this.camera.lookAt(targetX, targetY, targetZ);
       this.camera.rotation.order = 'YXZ';
     } else {
       this.camera.position.copy(eye);

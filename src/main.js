@@ -8,18 +8,33 @@ import { DayNightWeather } from './environment/DayNightWeather.js';
 import { MobManager } from './entities/MobManager.js';
 import { HUD } from './ui/HUD.js';
 import { CraftingUI } from './ui/CraftingUI.js';
+import { NpcTradeUI } from './ui/NpcTradeUI.js';
+import { SettingsUI } from './ui/SettingsUI.js';
+import { TouchControls, isMobileDevice } from './ui/TouchControls.js';
 import { ITEM_TORCH } from './items/Items.js';
+import { GameClient } from './network/GameClient.js';
+import { AuthAndMapUI } from './network/AuthAndMapUI.js';
+import { InGameAdminUI } from './network/InGameAdminUI.js';
 
 /* ------------------------------------------------------------------ */
 /*  Renderer / Scene / Camera                                         */
 /* ------------------------------------------------------------------ */
 const container = document.getElementById('app');
 
+const isMobile = isMobileDevice();
+if (typeof document !== 'undefined' && document.body) {
+  document.body.classList.toggle('is-mobile', isMobile);
+}
+
 const renderer = new THREE.WebGLRenderer({
-  antialias: true,
+  antialias: !isMobile,
   powerPreference: 'high-performance'
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(
+  isMobile
+    ? Math.min(window.devicePixelRatio || 1, 1.35)
+    : Math.min(window.devicePixelRatio || 1, 2)
+);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 container.appendChild(renderer.domElement);
@@ -62,9 +77,25 @@ const hudCraftBtn = document.getElementById('hud-craft-btn');
 const hudSaveBtn = document.getElementById('hud-save-btn');
 const freezeTimeBtn = document.getElementById('freeze-time-btn');
 const freezeWeatherBtn = document.getElementById('freeze-weather-btn');
+const torchHandBtn = document.getElementById('torch-hand-btn');
+const mainMenu = document.getElementById('main-menu');
+const mainMenuBtn = document.getElementById('main-menu-btn');
+const offlinePlayBtn = document.getElementById('offline-play-btn');
+const mpAuthRoot = document.getElementById('mp-auth-root');
+const resourceSyncWrap = document.getElementById('resource-sync-wrap');
+const resourceSyncLabel = document.getElementById('resource-sync-label');
+const resourceSyncFill = document.getElementById('resource-sync-fill');
+const debugHud = document.getElementById('debug-hud');
+const inGameAdminOverlay = document.getElementById('in-game-admin-overlay');
+
+// Hide 3D world canvas until player enters a game from the Main Menu
+container.style.display = 'none';
+let worldLoopStarted = false;
 
 let isResetting = false;
 let autoSaveTimer = 15;
+let wasInWater = false;
+let waterRippleCooldown = 0;
 
 function updateOverlayButtons() {
   const hasSave = saveManager.hasSave();
@@ -74,23 +105,42 @@ function updateOverlayButtons() {
 
 function saveGame(showToast = false) {
   if (player.dead || isResetting) return;
+  // In multiplayer, NEVER save to browser localStorage — always save to server
+  if (world.streamingMode || (typeof gameClient !== 'undefined' && gameClient.connected)) {
+    if (typeof gameClient !== 'undefined') {
+      gameClient.saveToServer(showToast);
+    }
+    return;
+  }
   if (saveManager.save()) {
     updateOverlayButtons();
     if (showToast) hud.showToast('Game Saved!', 1.8);
   }
 }
 
+function requireAdminOrOffline(actionName) {
+  if (gameClient.connected && !gameClient.isAdminOrOwner()) {
+    hud.showToast(`${actionName}: Admin or Owner role required`, 1.8);
+    return false;
+  }
+  return true;
+}
+
 function toggleTimeFreeze() {
+  if (!requireAdminOrOffline('Time Freeze')) return;
   const frozen = environment.toggleTimeFreeze();
   hud.updateFreezeIndicators(environment.timeFrozen, environment.weatherFrozen);
   hud.showToast(frozen ? 'Time Frozen' : 'Time Unfrozen', 1.4);
+  if (typeof gameClient !== 'undefined') gameClient.sendEnvUpdate();
   saveGame(false);
 }
 
 function toggleWeatherFreeze() {
+  if (!requireAdminOrOffline('Weather Freeze')) return;
   const frozen = environment.toggleWeatherFreeze();
   hud.updateFreezeIndicators(environment.timeFrozen, environment.weatherFrozen);
   hud.showToast(frozen ? 'Weather Frozen' : 'Weather Unfrozen', 1.4);
+  if (typeof gameClient !== 'undefined') gameClient.sendEnvUpdate();
   saveGame(false);
 }
 
@@ -121,6 +171,16 @@ const interaction = new BlockInteraction({
   }
 });
 mobManager.setParticles(interaction.particles);
+
+const npcTradeUI = new NpcTradeUI({
+  hud,
+  onTrade: (npc, offer) => {
+    if (gameClient.connected && npc.netId) {
+      gameClient.sendNpcTrade(npc.netId, offer.id);
+    }
+    saveGame(false);
+  }
+});
 
 const craftingUI = new CraftingUI({
   hud,
@@ -174,9 +234,76 @@ function startNewGame() {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Input                                                             */
+/* ------------------------------------------------------------------ */
+const input = {
+  forward: false,
+  back: false,
+  left: false,
+  right: false,
+  moveX: 0,
+  moveY: 0,
+  jump: false,
+  sprint: false,
+  ascend: false,
+  descend: false
+};
+
+function clearMoveInput() {
+  input.forward = false;
+  input.back = false;
+  input.left = false;
+  input.right = false;
+  input.moveX = 0;
+  input.moveY = 0;
+  input.jump = false;
+  input.sprint = false;
+  input.ascend = false;
+  input.descend = false;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Player health / respawn hooks                                     */
 /* ------------------------------------------------------------------ */
+const touchControls = new TouchControls({
+  input,
+  player,
+  interaction,
+  onToggleCraft: () => {
+    if (!player.dead && !npcTradeUI.isOpen) craftingUI.toggle();
+  },
+  onInteractNpc: () => {
+    if (player.dead || craftingUI.isOpen || npcTradeUI.isOpen) return;
+    const npc = mobManager.getNearestNpc(4.5);
+    if (npc) {
+      interaction.setLeftDown(false);
+      clearMoveInput();
+      npcTradeUI.open(npc);
+    }
+  },
+  onToggleMenu: () => {
+    if (player.dead) return;
+    interaction.setLeftDown(false);
+    clearMoveInput();
+    overlay.classList.toggle('hidden');
+  },
+  onToggleCamera: () => {
+    if (!player.dead) {
+      const third = player.toggleThirdPerson();
+      hud.showToast(third ? 'Third-person view' : 'First-person view', 1.4);
+    }
+  },
+  onToggleTorch: () => {
+    if (!player.dead) toggleLeftHandTorch();
+  }
+});
+
 function requestLock() {
+  if (isMobileDevice()) {
+    overlay.classList.add('hidden');
+    void touchControls.requestFullscreenAndLandscape();
+    return;
+  }
   if (document.pointerLockElement !== renderer.domElement) {
     renderer.domElement.requestPointerLock();
   }
@@ -202,40 +329,30 @@ player.onDeath = () => {
   if (document.pointerLockElement) {
     document.exitPointerLock();
   }
+  if (gameClient.connected) {
+    gameClient.sendPlayerState();
+  }
 };
 
 player.onRespawn = (hp, maxHp) => {
   hud.updateHealth(hp, maxHp);
   hud.setDead(false);
+  if (gameClient.connected) {
+    gameClient.sendPlayerState();
+  }
   saveGame(false);
 };
 
-function handleRespawn() {
+async function handleRespawn() {
   if (!player.dead) return;
+  if (gameClient.connected) {
+    await gameClient.streamChunksAtPosition(player.spawnPoint.x, player.spawnPoint.y, player.spawnPoint.z);
+  }
   player.respawn();
   requestLock();
 }
 
-/* ------------------------------------------------------------------ */
-/*  Input                                                             */
-/* ------------------------------------------------------------------ */
-const input = {
-  forward: false,
-  back: false,
-  left: false,
-  right: false,
-  jump: false,
-  sprint: false
-};
-
-function clearMoveInput() {
-  input.forward = false;
-  input.back = false;
-  input.left = false;
-  input.right = false;
-  input.jump = false;
-  input.sprint = false;
-}
+// Input handlers below use the `input` state declared above.
 
 playBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -272,37 +389,164 @@ freezeWeatherBtn.addEventListener('click', (e) => {
   toggleWeatherFreeze();
 });
 
+function toggleLeftHandTorch() {
+  const active = player.toggleLeftHandTorch();
+  torchHandBtn.textContent = `[L] Torch: ${active ? 'ON' : 'OFF'}`;
+  torchHandBtn.classList.toggle('frozen', active);
+  hud.showToast(active ? 'Left-Hand Torch Equipped' : 'Left-Hand Torch Unequipped', 1.4);
+}
+
+torchHandBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleLeftHandTorch();
+});
+
+function enterWorld() {
+  mainMenu.classList.add('hidden');
+  container.style.display = 'block';
+  if (!worldLoopStarted) {
+    worldLoopStarted = true;
+    clock.getDelta();
+    renderer.setAnimationLoop(animate);
+  }
+  requestLock();
+}
+
+const gameClient = new GameClient({ scene, world, player, environment, hud, mobManager, torchManager });
+gameClient.interaction = interaction;
+interaction.gameClient = gameClient;
+const settingsUI = new SettingsUI({ gameClient, resources: gameClient.resources, hud });
+document.getElementById('main-settings-btn')?.addEventListener('click', () => settingsUI.open());
+document.getElementById('overlay-settings-btn')?.addEventListener('click', () => settingsUI.open());
+gameClient.resources.onProgress = ({ loaded, total, currentFile, done, downloadedCount }) => {
+  if (!resourceSyncWrap || !resourceSyncLabel || !resourceSyncFill) return;
+  const pct = total > 0 ? Math.round((loaded / total) * 100) : 100;
+  resourceSyncFill.style.width = `${pct}%`;
+  if (done) {
+    resourceSyncLabel.textContent =
+      downloadedCount > 0
+        ? `Resources synced (${downloadedCount} downloaded, ${total} ready)`
+        : `Resources ready (${total} loaded from local cache)`;
+  } else {
+    resourceSyncLabel.textContent = `Syncing resources (${loaded}/${total}): ${currentFile}`;
+  }
+};
+mobManager.onMobSound = (soundId, x, y, z, vol) => {
+  const maxDur = soundId === 'footstep' ? 0.35 : 1.6;
+  void gameClient.resources.play3D(soundId, x, y, z, vol, maxDur);
+};
+const inGameAdminUI = new InGameAdminUI({
+  root: inGameAdminOverlay,
+  player,
+  hud,
+  gameClient,
+  onOpenChange: (isOpen) => {
+    if (isOpen) {
+      interaction.setLeftDown(false);
+      clearMoveInput();
+      overlay.classList.add('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else if (!player.dead && !craftingUI.isOpen) {
+      requestLock();
+    }
+  }
+});
+
+const authAndMapUI = new AuthAndMapUI({
+  container: mpAuthRoot,
+  gameClient,
+  player,
+  onEnterMap: () => {
+    enterWorld();
+  }
+});
+
+gameClient.onServerPaused = (message) => {
+  if (document.pointerLockElement) document.exitPointerLock();
+  overlay.classList.add('hidden');
+  inGameAdminUI.close();
+  container.style.display = 'none';
+  mainMenu.classList.remove('hidden');
+  if (gameClient.worldInfo) gameClient.worldInfo.paused = true;
+  authAndMapUI.showLobby();
+  authAndMapUI.setError(message || 'Server paused by Admin. All progress saved.');
+};
+
+offlinePlayBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  enterWorld();
+});
+
+window.addEventListener('beforeunload', () => {
+  gameClient.disconnectWs();
+});
+
+mainMenuBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  saveGame(false);
+  worldLoopStarted = false;
+  renderer.setAnimationLoop(null);
+  interaction.setLeftDown(false);
+  clearMoveInput();
+  craftingUI.close();
+  npcTradeUI.close();
+  inGameAdminUI.close();
+  touchControls.setVisible(false);
+  gameClient.disconnectWs();
+  gameClient.resources.stopAmbience();
+  mobManager.reset();
+  torchManager.clearAll();
+  if (document.pointerLockElement) document.exitPointerLock();
+  overlay.classList.add('hidden');
+  container.style.display = 'none';
+  mainMenu.classList.remove('hidden');
+  if (gameClient.token) {
+    void gameClient.fetchMe().then(() => authAndMapUI.refresh());
+  }
+});
+
 renderer.domElement.addEventListener('click', () => {
-  if (player.dead || craftingUI.isOpen) return;
+  if (player.dead || craftingUI.isOpen || inGameAdminUI.isOpen) return;
   if (!document.pointerLockElement) requestLock();
 });
 
 document.addEventListener('pointerlockchange', () => {
+  if (isMobileDevice()) return;
   const locked = document.pointerLockElement === renderer.domElement;
-  overlay.classList.toggle('hidden', locked || player.dead || craftingUI.isOpen);
-  if (!locked) {
+  if (locked) {
+    overlay.classList.add('hidden');
+  } else {
     interaction.setLeftDown(false);
     clearMoveInput();
+    // Only show pause/escape menu when pointer lock was released while browser still has focus (e.g. Escape key)
+    if (document.hasFocus() && worldLoopStarted && !player.dead && !craftingUI.isOpen && !inGameAdminUI.isOpen) {
+      overlay.classList.remove('hidden');
+    }
   }
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen) return;
+  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen || inGameAdminUI.isOpen) return;
   const sens = 0.0022;
-  player.yaw -= e.movementX * sens;
-  player.pitch -= e.movementY * sens;
+  player.cameraYaw -= e.movementX * sens;
+  player.cameraPitch -= e.movementY * sens;
   const lim = Math.PI / 2 - 0.02;
-  player.pitch = Math.max(-lim, Math.min(lim, player.pitch));
+  player.cameraPitch = Math.max(-lim, Math.min(lim, player.cameraPitch));
+  if (!player.thirdPerson) {
+    player.yaw = player.cameraYaw;
+    player.pitch = player.cameraPitch;
+  }
 });
 
 window.addEventListener('mousedown', (e) => {
-  if (player.dead || craftingUI.isOpen) return;
+  if (isMobileDevice() || player.dead || craftingUI.isOpen || npcTradeUI.isOpen || inGameAdminUI.isOpen) return;
   if (
     e.target.closest('#overlay') ||
     e.target.closest('#hotbar') ||
     e.target.closest('#hud-actions') ||
     e.target.closest('#death-overlay') ||
-    e.target.closest('#crafting-overlay')
+    e.target.closest('#crafting-overlay') ||
+    e.target.closest('#touch-controls')
   ) return;
   if (e.button === 0) interaction.setLeftDown(true);
   if (e.button === 2) interaction.requestPlace();
@@ -321,6 +565,17 @@ window.addEventListener('wheel', (e) => {
 }, { passive: true });
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'F8' && worldLoopStarted && !player.dead && !craftingUI.isOpen) {
+    e.preventDefault();
+    inGameAdminUI.toggle();
+    return;
+  }
+
+  if (inGameAdminUI.isOpen) {
+    if (e.code === 'Escape') inGameAdminUI.close();
+    return;
+  }
+
   if (e.code === 'F5') {
     e.preventDefault();
     saveGame(true);
@@ -330,6 +585,30 @@ window.addEventListener('keydown', (e) => {
   if (player.dead) {
     if (e.code === 'KeyR' || e.code === 'Space' || e.code === 'Enter') {
       handleRespawn();
+    }
+    return;
+  }
+
+  if (e.code === 'KeyE') {
+    e.preventDefault();
+    if (npcTradeUI.isOpen) {
+      npcTradeUI.close();
+      if (!player.dead && !isResetting) requestLock();
+    } else if (!craftingUI.isOpen) {
+      const npc = mobManager.getNearestNpc(4.5);
+      if (npc) {
+        interaction.setLeftDown(false);
+        clearMoveInput();
+        npcTradeUI.open(npc);
+      }
+    }
+    return;
+  }
+
+  if (npcTradeUI.isOpen) {
+    if (e.code === 'Escape') {
+      npcTradeUI.close();
+      if (!player.dead && !isResetting) requestLock();
     }
     return;
   }
@@ -355,14 +634,27 @@ window.addEventListener('keydown', (e) => {
     case 'Space': input.jump = true; e.preventDefault(); break;
     case 'ShiftLeft':
     case 'ShiftRight': input.sprint = true; break;
-    case 'KeyQ': player.yaw += 0.12; break;
-    case 'KeyE': player.yaw -= 0.12; break;
+    case 'ArrowUp': input.ascend = true; e.preventDefault(); break;
+    case 'ArrowDown': input.descend = true; e.preventDefault(); break;
+    case 'KeyQ': player.cameraYaw += 0.12; if (!player.thirdPerson) player.yaw = player.cameraYaw; break;
+    case 'KeyE': player.cameraYaw -= 0.12; if (!player.thirdPerson) player.yaw = player.cameraYaw; break;
     case 'KeyF': interaction.requestEat(); break;
     case 'KeyG': toggleTimeFreeze(); break;
     case 'KeyH': toggleWeatherFreeze(); break;
+    case 'KeyL': toggleLeftHandTorch(); break;
     case 'KeyV': player.toggleView(); break;
-    case 'KeyT': environment.fastForward(); break;
-    case 'KeyY': environment.cycleWeather(); break;
+    case 'KeyT':
+      if (requireAdminOrOffline('Time Skip')) {
+        environment.fastForward();
+        gameClient.sendEnvUpdate();
+      }
+      break;
+    case 'KeyY':
+      if (requireAdminOrOffline('Weather Cycle')) {
+        environment.cycleWeather();
+        gameClient.sendEnvUpdate();
+      }
+      break;
     case 'Digit1': hud.selectSlot(0); break;
     case 'Digit2': hud.selectSlot(1); break;
     case 'Digit3': hud.selectSlot(2); break;
@@ -386,6 +678,8 @@ window.addEventListener('keyup', (e) => {
     case 'Space': input.jump = false; break;
     case 'ShiftLeft':
     case 'ShiftRight': input.sprint = false; break;
+    case 'ArrowUp': input.ascend = false; break;
+    case 'ArrowDown': input.descend = false; break;
     default: break;
   }
 });
@@ -404,21 +698,88 @@ window.addEventListener('beforeunload', () => {
 /*  Game loop                                                         */
 /* ------------------------------------------------------------------ */
 const clock = new THREE.Clock();
+const _audioLookDir = new THREE.Vector3();
+let playerStepTimer = 0;
+let fpsFrames = 0;
+let fpsAccum = 0;
+let currentFps = 60;
 
 function animate() {
-  let dt = clock.getDelta();
+  if (!worldLoopStarted) return;
+  const rawDt = clock.getDelta();
+  let dt = rawDt;
   if (dt > 0.05) dt = 0.05;
+
+  fpsFrames++;
+  fpsAccum += rawDt;
+  if (fpsAccum >= 0.5) {
+    currentFps = Math.round(fpsFrames / fpsAccum);
+    fpsFrames = 0;
+    fpsAccum = 0;
+  }
+
+  if (debugHud) {
+    const pingText = gameClient.connected
+      ? gameClient.pingMs !== null
+        ? `${gameClient.pingMs} ms`
+        : '...'
+      : 'Offline';
+    debugHud.innerHTML =
+      `XYZ: ${player.position.x.toFixed(1)} / ${player.position.y.toFixed(1)} / ${player.position.z.toFixed(1)}` +
+      `<br />FPS: ${currentFps} &middot; Ping: ${pingText}`;
+  }
 
   player.update(dt, input);
   player.updateCamera();
+  gameClient.update(dt);
+
+  // 3D audio listener + local player walking footsteps + client-side ambient/music
+  player.getLookDir(_audioLookDir);
+  gameClient.resources.updateListener(camera.position, _audioLookDir);
+  gameClient.resources.updateAmbience(dt, environment.isNight());
+  if (player.moving && player.onGround && !player.godMode && !player.dead) {
+    playerStepTimer -= dt;
+    if (playerStepTimer <= 0) {
+      playerStepTimer = input.sprint ? 0.28 : 0.4;
+      void gameClient.resources.play3D(
+        'footstep',
+        player.position.x,
+        player.position.y,
+        player.position.z,
+        0.32,
+        0.35
+      );
+    }
+  } else {
+    playerStepTimer = 0;
+  }
 
   interaction.update(dt);
   mobManager.update(dt);
   world.update(dt);
   environment.update(dt, player.position);
+  world.syncGrassEnvironment(environment.sunLight, environment.rainAmount);
 
-  const holdingTorch = hud.getSelectedItem() === ITEM_TORCH && hud.hasItem(ITEM_TORCH);
-  torchManager.update(dt, player.position, holdingTorch, player.dead);
+  if (waterRippleCooldown > 0) waterRippleCooldown -= dt;
+  if (player.inWater && (!wasInWater || (player.moving && waterRippleCooldown <= 0))) {
+    world.triggerWaterRipple(player.position.x, player.position.z);
+    waterRippleCooldown = 0.55;
+  }
+  wasInWater = player.inWater;
+
+  const touchActive =
+    worldLoopStarted &&
+    !player.dead &&
+    !craftingUI.isOpen &&
+    !npcTradeUI.isOpen &&
+    !inGameAdminUI.isOpen &&
+    overlay.classList.contains('hidden');
+  touchControls.setVisible(touchActive, Boolean(mobManager.getNearestNpc(4.5)));
+
+  const holdingTorch =
+    player.leftHandTorch ||
+    (hud.getSelectedItem() === ITEM_TORCH && hud.hasItem(ITEM_TORCH));
+  torchManager.update(dt, player.position, holdingTorch, player.dead, gameClient.getRemoteTorchHolders());
 
   hud.update(
     dt,
@@ -437,7 +798,7 @@ function animate() {
   renderer.render(scene, camera);
 }
 
-renderer.setAnimationLoop(animate);
+// Render loop starts only after leaving Main Menu via enterWorld()
 
 /* Expose for quick debugging in the console */
 window.__game = {

@@ -33,7 +33,12 @@ export const TILES = {
   log_birch_side:   [0, 4],
   log_birch_top:    [1, 4],
   leaves_birch:     [2, 4],
-  leaves_autumn:    [3, 4]
+  leaves_autumn:    [3, 4],
+  door_bottom:      [4, 4],
+  door_top:         [5, 4],
+  door_open:        [0, 5],
+  snow:             [1, 5],
+  terracotta:       [2, 5]
 };
 
 /* ------------------------------------------------------------------ */
@@ -421,6 +426,65 @@ function paintTile(ctx, name, gx, gy, rng) {
       }
       break;
     }
+    case 'door_bottom':
+    case 'door_top': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const border = x < 2 || x >= 14 || (name === 'door_top' && y < 2) || (name === 'door_bottom' && y >= 14);
+          const plank = (x % 4 === 0) ? -14 : (R() - 0.5) * 14;
+          let r = (border ? 108 : 148) + plank;
+          let g = (border ? 72 : 102) + plank * 0.8;
+          let b = (border ? 40 : 58) + plank * 0.6;
+          if (name === 'door_top' && x >= 4 && x <= 11 && y >= 3 && y <= 8) {
+            // Top door window opening
+            if (x === 4 || x === 11 || y === 3 || y === 8) {
+              r = 92; g = 60; b = 34;
+            } else {
+              r = 185; g = 222; b = 240;
+            }
+          }
+          if (name === 'door_bottom' && x >= 11 && x <= 12 && y >= 2 && y <= 4) {
+            // Iron handle near top of bottom half
+            r = 210; g = 196; b = 120;
+          }
+          px(x, y, r, g, b);
+        }
+      }
+      break;
+    }
+    case 'door_open': {
+      clear();
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const frame = x < 2 || x >= 14;
+          if (frame) {
+            px(x, y, 108, 72, 40);
+          } else {
+            px(x, y, 130, 92, 52, 0.14);
+          }
+        }
+      }
+      break;
+    }
+    case 'snow': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 18;
+          px(x, y, 240 + v, 246 + v, 255);
+        }
+      }
+      break;
+    }
+    case 'terracotta': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const band = Math.sin(y * 0.7) * 14;
+          const v = (R() - 0.5) * 20;
+          px(x, y, 182 + band + v, 96 + band * 0.6 + v, 64 + v * 0.5);
+        }
+      }
+      break;
+    }
     default:
       break;
   }
@@ -715,6 +779,17 @@ export function drawToolIcon(ctx, itemType, size = 32) {
       p(3 + i, 12 - i, i % 2 === 0 ? wood : woodDark);
       if (i > 0 && i < 9) p(3 + i, 13 - i, woodLight);
     }
+  } else if (itemType === 'door') {
+    for (let y = 1; y <= 14; y++) {
+      for (let x = 4; x <= 11; x++) {
+        const frame = x === 4 || x === 11 || y === 1 || y === 14;
+        const win = y >= 3 && y <= 6 && x >= 6 && x <= 9;
+        if (win) p(x, y, '#bfe3f5');
+        else if (frame) p(x, y, woodDark);
+        else p(x, y, x % 2 === 0 ? wood : woodLight);
+      }
+    }
+    p(10, 8, '#e5c158');
   } else if (itemType === 'torch') {
     // Wooden handle
     for (let y = 7; y <= 14; y++) {
