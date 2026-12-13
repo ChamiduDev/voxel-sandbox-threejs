@@ -11,9 +11,10 @@ import {
 import {
   createSheepTextures,
   createMonsterTextures,
-  createFoodTexture
+  createFoodTexture,
+  drawToolIcon
 } from '../world/Textures.js';
-import { FOOD_APPLE, FOOD_RAW_MEAT, isFood } from '../items/Items.js';
+import { FOOD_APPLE, FOOD_RAW_MEAT, isFood, isTool, isMaterialItem } from '../items/Items.js';
 import { getEntityBlueprint } from '../../../engine/src/entities/EntityRegistry.js';
 import { animateRegisteredModel, buildRegisteredModel } from './ModelRegistry.js';
 
@@ -748,23 +749,38 @@ class Wolf extends Mob {
 /*  Dropped Collectible Item                                          */
 /* ------------------------------------------------------------------ */
 class ItemDrop {
-  constructor(world, shared, type, count, x, y, z) {
+  constructor(world, shared, type, count, x, y, z, options = null) {
     this.world = world;
     this.type = type;
     this.count = count;
     this.position = new THREE.Vector3(x, y, z);
     this.velocity = new THREE.Vector3(
-      (Math.random() - 0.5) * 3.0,
-      3.5 + Math.random() * 1.5,
-      (Math.random() - 0.5) * 3.0
+      typeof options?.vx === 'number' ? options.vx : (Math.random() - 0.5) * 3.0,
+      typeof options?.vy === 'number' ? options.vy : 3.5 + Math.random() * 1.5,
+      typeof options?.vz === 'number' ? options.vz : (Math.random() - 0.5) * 3.0
     );
+    this.pickupDelay = typeof options?.pickupDelay === 'number' ? options.pickupDelay : 0.25;
     this.age = 0;
     this.alive = true;
 
-    if (isFood(type)) {
+    if (isFood(type) || isTool(type) || isMaterialItem(type)) {
       let mat = shared.foodDropMats.get(type);
       if (!mat) {
-        const tex = createFoodTexture(type);
+        let tex;
+        if (isFood(type)) {
+          tex = createFoodTexture(type);
+        } else {
+          const canvas = document.createElement('canvas');
+          canvas.width = 32;
+          canvas.height = 32;
+          const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = false;
+          drawToolIcon(ctx, type, 32);
+          tex = new THREE.CanvasTexture(canvas);
+          tex.magFilter = THREE.NearestFilter;
+          tex.minFilter = THREE.NearestFilter;
+          tex.colorSpace = THREE.SRGBColorSpace;
+        }
         const faceMat = new THREE.MeshLambertMaterial({
           map: tex,
           transparent: false,
@@ -808,7 +824,7 @@ class ItemDrop {
     }
 
     // Magnetize & pick up when player is nearby
-    if (!player.dead && this.age > 0.25) {
+    if (!player.dead && this.age > this.pickupDelay) {
       const dx = player.position.x - this.position.x;
       const dy = (player.position.y + 0.9) - this.position.y;
       const dz = player.position.z - this.position.z;
@@ -861,6 +877,7 @@ export class MobManager {
     this.respawnTimer = 4;
     this.appleDropTimer = 14;
     this.onItemPickup = null;
+    this.onDropPickup = null;
     this.onMobSound = null;
     this.onAttackEntity = null;
     this.remoteControlled = false;
@@ -969,13 +986,12 @@ export class MobManager {
     }
 
     for (const se of serverEntities) {
+      let chunkLoaded = true;
       if (this.world.streamingMode) {
         const cx = Math.floor(se.x / 16);
         const cy = Math.floor((typeof se.y === 'number' ? se.y : 20) / 16);
         const cz = Math.floor(se.z / 16);
-        if (!this.world.hasStreamingChunk(cx, cy, cz)) {
-          continue;
-        }
+        chunkLoaded = this.world.hasStreamingChunk(cx, cy, cz);
       }
       if (seen) seen.add(se.id);
       let m = this.remoteEntityMap.get(se.id);
@@ -993,6 +1009,7 @@ export class MobManager {
         m.remoteVy = se.vy || 0;
         m.remoteVz = se.vz || 0;
         m.remoteState = se.state || 'idle';
+        m.root.visible = chunkLoaded;
         this.group.add(m.root);
         this.mobs.push(m);
         this.remoteEntityMap.set(se.id, m);
@@ -1005,6 +1022,7 @@ export class MobManager {
         m.remoteState = se.state || 'idle';
         m.hp = se.hp;
         m.maxHp = se.maxHp;
+        m.root.visible = chunkLoaded;
       }
     }
 
@@ -1133,10 +1151,11 @@ export class MobManager {
     for (let i = 0; i < 3; i++) this.spawnTreeApple();
   }
 
-  spawnDrop(type, count, x, y, z) {
-    const drop = new ItemDrop(this.world, this.shared, type, count, x, y, z);
+  spawnDrop(type, count, x, y, z, options = null) {
+    const drop = new ItemDrop(this.world, this.shared, type, count, x, y, z, options);
     this.drops.push(drop);
     this.group.add(drop.mesh);
+    return drop;
   }
 
   spawnTreeApple() {
@@ -1209,14 +1228,16 @@ export class MobManager {
     }
 
     if (killed) {
-      if (mob.kind === 'sheep') {
-        const woolCount = 1 + (Math.random() < 0.5 ? 1 : 0);
-        const meatCount = 1 + (Math.random() < 0.45 ? 1 : 0);
-        this.spawnDrop(WOOL, woolCount, mob.position.x, mob.position.y + 0.5, mob.position.z);
-        this.spawnDrop(FOOD_RAW_MEAT, meatCount, mob.position.x, mob.position.y + 0.55, mob.position.z);
-      } else if (mob.kind === 'monster') {
-        const dropType = Math.random() < 0.6 ? COBBLESTONE : DIRT;
-        this.spawnDrop(dropType, 1, mob.position.x, mob.position.y + 0.5, mob.position.z);
+      if (!this.remoteControlled) {
+        if (mob.kind === 'sheep') {
+          const woolCount = 1 + (Math.random() < 0.5 ? 1 : 0);
+          const meatCount = 1 + (Math.random() < 0.45 ? 1 : 0);
+          this.spawnDrop(WOOL, woolCount, mob.position.x, mob.position.y + 0.5, mob.position.z);
+          this.spawnDrop(FOOD_RAW_MEAT, meatCount, mob.position.x, mob.position.y + 0.55, mob.position.z);
+        } else if (mob.kind === 'monster') {
+          const dropType = Math.random() < 0.6 ? COBBLESTONE : DIRT;
+          this.spawnDrop(dropType, 1, mob.position.x, mob.position.y + 0.5, mob.position.z);
+        }
       }
 
       this.group.remove(mob.root);
@@ -1285,6 +1306,12 @@ export class MobManager {
         m.updateTimers(dt);
         if (m.targetPos) {
           m.position.lerp(m.targetPos, blend);
+          if (this.world.streamingMode) {
+            const cx = Math.floor(m.position.x / 16);
+            const cy = Math.floor(m.position.y / 16);
+            const cz = Math.floor(m.position.z / 16);
+            m.root.visible = this.world.hasStreamingChunk(cx, cy, cz);
+          }
           let dyaw = (m.targetYaw || 0) - m.yaw;
           while (dyaw > Math.PI) dyaw -= Math.PI * 2;
           while (dyaw < -Math.PI) dyaw += Math.PI * 2;
@@ -1315,6 +1342,9 @@ export class MobManager {
         const d = this.drops[i];
         d.update(dt, this.player, this.hud, this.onItemPickup);
         if (!d.alive) {
+          if (d.netId && this.onDropPickup) {
+            this.onDropPickup(d.netId);
+          }
           this.group.remove(d.mesh);
           this.drops.splice(i, 1);
         }

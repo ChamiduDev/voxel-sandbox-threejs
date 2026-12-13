@@ -70,13 +70,24 @@ export class GameClient {
       this.mobManager.onAttackEntity = (entityId, damage) => {
         this.sendJson({ type: 'attack_entity', entityId, damage });
       };
+      this.mobManager.onDropPickup = (id) => {
+        this.syncedDropIds.delete(id);
+        if (this.connected) {
+          this.sendJson({ type: 'drop_pickup', id });
+        }
+      };
     }
 
     // Hook mobManager.spawnDrop so dropped items sync across all players on the map
     if (this.mobManager && typeof this.mobManager.spawnDrop === 'function') {
       const origSpawnDrop = this.mobManager.spawnDrop.bind(this.mobManager);
-      this.mobManager.spawnDrop = (type, count, x, y, z, netId = null) => {
-        const drop = origSpawnDrop(type, count, x, y, z);
+      this.mobManager.spawnDrop = (type, count, x, y, z, netIdOrOptions = null, maybeOptions = null) => {
+        const netId = typeof netIdOrOptions === 'string' ? netIdOrOptions : null;
+        const options =
+          netIdOrOptions && typeof netIdOrOptions === 'object'
+            ? netIdOrOptions
+            : maybeOptions;
+        const drop = origSpawnDrop(type, count, x, y, z, options);
         if (drop) {
           drop.netId = netId || `${this.user?.id || 'local'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           this.syncedDropIds.add(drop.netId);
@@ -500,6 +511,16 @@ export class GameClient {
     }
     this.remotePlayers.clear();
     this.clearCorpses();
+    this.syncedDropIds.clear();
+    if (this.mobManager && Array.isArray(this.mobManager.drops)) {
+      for (let i = this.mobManager.drops.length - 1; i >= 0; i--) {
+        const d = this.mobManager.drops[i];
+        if (d.netId) {
+          this.mobManager.group.remove(d.mesh);
+          this.mobManager.drops.splice(i, 1);
+        }
+      }
+    }
   }
 
   clearCorpses() {
@@ -604,6 +625,12 @@ export class GameClient {
           this.world.doorOwners.set(k, ownerId);
         }
       }
+      if (Array.isArray(msg.doorLocks) && this.world?.doorLocks) {
+        this.world.doorLocks.clear();
+        for (const [k, locked] of msg.doorLocks) {
+          this.world.doorLocks.set(k, Boolean(locked));
+        }
+      }
       if (msg.environment) this.applyRemoteEnvironment(msg.environment);
       if (Array.isArray(msg.torches) && this.torchManager && typeof this.torchManager.load === 'function') {
         this.torchManager.load(msg.torches);
@@ -640,8 +667,12 @@ export class GameClient {
             if (bc.playerId === this.user?.id) continue;
             if ((bc.type === 23 || bc.type === 24 || bc.type === 25 || bc.type === 26) && this.world.doorOwners && !this.world.doorOwners.has(`${bc.x},${bc.y},${bc.z}`)) {
               this.world.doorOwners.set(`${bc.x},${bc.y},${bc.z}`, bc.playerId);
+              if (this.world.doorLocks && !this.world.doorLocks.has(`${bc.x},${bc.y},${bc.z}`)) {
+                this.world.doorLocks.set(`${bc.x},${bc.y},${bc.z}`, true);
+              }
             } else if (bc.type === 0 && this.world.doorOwners) {
               this.world.doorOwners.delete(`${bc.x},${bc.y},${bc.z}`);
+              this.world.doorLocks?.delete(`${bc.x},${bc.y},${bc.z}`);
             }
             if (this.world.getBlock(bc.x, bc.y, bc.z) !== bc.type) {
               this.world.setBlock(bc.x, bc.y, bc.z, bc.type, true);
@@ -722,7 +753,6 @@ export class GameClient {
       // Sync torch changes within radius
       if (Array.isArray(msg.torchChanges) && this.torchManager) {
         for (const tc of msg.torchChanges) {
-          if (tc.playerId === this.user?.id) continue;
           if (tc.action === 'add' && typeof this.torchManager.placeTorch === 'function') {
             this.torchManager.placeTorch(
               tc.x,
@@ -737,6 +767,14 @@ export class GameClient {
           } else if (tc.action === 'remove' && typeof this.torchManager.removeTorchAt === 'function') {
             this.torchManager.removeTorchAt(tc.x, tc.y, tc.z, true);
           }
+        }
+      }
+
+      // Sync door lock state changes within radius
+      if (Array.isArray(msg.doorLockChanges) && this.world?.doorLocks) {
+        for (const dl of msg.doorLockChanges) {
+          this.world.doorLocks.set(`${dl.x},${dl.y},${dl.z}`, Boolean(dl.locked));
+          this.world.doorLocks.set(`${dl.x},${dl.y + 1},${dl.z}`, Boolean(dl.locked));
         }
       }
 
@@ -1209,6 +1247,11 @@ export class GameClient {
   sendBlockChange(x, y, z, blockType) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: 'block_change', x, y, z, blockType }));
+  }
+
+  sendDoorLock(x, y, z, locked) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'door_lock', x, y, z, locked: Boolean(locked) }));
   }
 
   /**

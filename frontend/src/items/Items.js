@@ -38,6 +38,7 @@ export const CRAFTING_RECIPES = [
   {
     id: 'craft_planks',
     title: 'Oak Planks',
+    category: 'building',
     ingredients: [
       { item: WOOD, count: 1 }
     ],
@@ -47,6 +48,7 @@ export const CRAFTING_RECIPES = [
   {
     id: 'craft_sticks',
     title: 'Sticks',
+    category: 'building',
     ingredients: [
       { item: PLANKS, count: 2 }
     ],
@@ -54,27 +56,41 @@ export const CRAFTING_RECIPES = [
     note: 'Used for torches and stone tools'
   },
   {
+    id: 'craft_torches_wood',
+    title: 'Torches (Wood)',
+    category: 'lighting',
+    ingredients: [
+      { item: ITEM_STICK, count: 1 },
+      { item: WOOD, count: 1 }
+    ],
+    output: { item: ITEM_TORCH, count: 2 },
+    note: 'Easy survival torch — no coal needed'
+  },
+  {
     id: 'craft_torches',
-    title: 'Torches',
+    title: 'Torches (Coal)',
+    category: 'lighting',
     ingredients: [
       { item: ITEM_STICK, count: 1 },
       { item: COAL_ORE, count: 1 }
     ],
     output: { item: ITEM_TORCH, count: 4 },
-    note: 'Light up caves and shelters'
+    note: 'High-yield cave & shelter torches'
   },
   {
     id: 'craft_door',
     title: 'Wooden Door',
+    category: 'lighting',
     ingredients: [
       { item: PLANKS, count: 6 }
     ],
     output: { item: ITEM_DOOR, count: 1 },
-    note: '2-block tall door (protected by owner)'
+    note: '2-block door — toggle Locked / Open [R]'
   },
   {
     id: 'craft_stone_pickaxe',
     title: 'Stone Pickaxe',
+    category: 'tools',
     ingredients: [
       { item: COBBLESTONE, count: 3 },
       { item: ITEM_STICK, count: 2 }
@@ -85,6 +101,7 @@ export const CRAFTING_RECIPES = [
   {
     id: 'craft_stone_hoe',
     title: 'Stone Hoe',
+    category: 'tools',
     ingredients: [
       { item: COBBLESTONE, count: 2 },
       { item: ITEM_STICK, count: 2 }
@@ -95,6 +112,7 @@ export const CRAFTING_RECIPES = [
   {
     id: 'cook_meat_wood',
     title: 'Cook Meat (Wood Fire)',
+    category: 'food',
     ingredients: [
       { item: FOOD_RAW_MEAT, count: 1 },
       { item: WOOD, count: 1 }
@@ -105,6 +123,7 @@ export const CRAFTING_RECIPES = [
   {
     id: 'cook_meat_coal',
     title: 'Cook Meat (Coal Fire)',
+    category: 'food',
     ingredients: [
       { item: FOOD_RAW_MEAT, count: 1 },
       { item: COAL_ORE, count: 1 }
@@ -132,6 +151,15 @@ export function isFood(item) {
 
 export function isMaterialItem(item) {
   return typeof item === 'string' && Object.prototype.hasOwnProperty.call(MATERIAL_DEFS, item);
+}
+
+export function getItemCategory(item) {
+  if (isTool(item)) return 'tools';
+  if (isFood(item)) return 'food';
+  if (item === ITEM_TORCH || item === ITEM_DOOR) return 'lighting';
+  if (isMaterialItem(item)) return 'materials';
+  if (typeof item === 'number') return 'blocks';
+  return 'materials';
 }
 
 export function getItemName(item, blockDefs) {

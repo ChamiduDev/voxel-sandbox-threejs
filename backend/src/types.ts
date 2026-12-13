@@ -44,6 +44,7 @@ export interface MapJsonState {
   };
   torches: Array<{ x: number; y: number; z: number; nx?: number; ny?: number; nz?: number }>;
   doorOwners?: Array<[string, string]>;
+  doorLocks?: Array<[string, boolean]>;
   entities?: LiveEntityState[];
   environment: {
     time: number;
@@ -135,7 +136,7 @@ export interface BlockChange {
 
 export interface LiveDropState {
   id: string;
-  type: number;
+  type: number | string;
   count: number;
   x: number;
   y: number;

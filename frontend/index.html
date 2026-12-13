@@ -202,12 +202,46 @@
       font-size: 12px; font-weight: bold; color: #e2ebf5;
     }
     #crafting-body {
-      display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px;
+      display: flex; flex-direction: column; gap: 10px;
       min-height: 0; overflow: hidden;
     }
-    @media (max-width: 820px) {
-      #crafting-body { grid-template-columns: 1fr; overflow-y: auto; }
+    .cat-tabs {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
     }
+    .cat-tab {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #cbd5e1; padding: 5px 12px; font-family: inherit;
+      font-size: 12px; font-weight: bold; border-radius: 4px; cursor: pointer;
+    }
+    .cat-tab:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+    .cat-tab.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: #38bdf8; color: #fff;
+    }
+    #quick-torch-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 12px; border-radius: 4px;
+      background: rgba(255, 168, 38, 0.12);
+      border: 1px solid rgba(255, 180, 70, 0.45);
+    }
+    #quick-torch-hint { font-size: 12px; color: #fde68a; }
+    #quick-torch-btn {
+      padding: 6px 14px; font-family: inherit; font-weight: bold; font-size: 12px;
+      border-radius: 4px; cursor: pointer;
+      background: #d97706; border: 2px solid #fbbf24; color: #fff;
+      text-shadow: 1px 1px 0 #000;
+    }
+    #quick-torch-btn:hover:not(:disabled) { background: #f59e0b; }
+    #quick-torch-btn:disabled {
+      background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.2);
+      color: rgba(255,255,255,0.35); cursor: not-allowed; text-shadow: none;
+    }
+    .craft-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .craft-btn.secondary {
+      background: rgba(56, 189, 248, 0.2); border-color: #38bdf8; padding: 7px 10px;
+    }
+    .craft-btn.secondary:hover:not(:disabled) { background: rgba(56, 189, 248, 0.35); }
     #crafting-list {
       display: flex; flex-direction: column; gap: 8px;
       overflow-y: auto; padding-right: 4px;
@@ -254,33 +288,86 @@
       color: rgba(255, 255, 255, 0.35); cursor: not-allowed; text-shadow: none;
     }
 
-    /* ---------- Crafted Items Storage & Hotbar Swap Column ---------- */
-    #crafting-inventory-col {
+    /* ---------- Inventory Modal & Survival Prompts ---------- */
+    #inventory-overlay {
+      position: fixed; inset: 0; background: rgba(4, 10, 16, 0.74);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 23; transition: opacity 0.18s;
+    }
+    #inventory-overlay.hidden { opacity: 0; pointer-events: none; }
+    #inventory-panel {
+      width: 760px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 40px);
+      display: flex; flex-direction: column; gap: 10px;
+      background: rgba(18, 22, 28, 0.97);
+      border: 2px solid rgba(255, 255, 255, 0.28);
+      border-radius: 6px; padding: 16px 18px; color: #fff;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+    }
+    #inventory-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    #inventory-header h2 { font-size: 19px; letter-spacing: 3px; text-shadow: 2px 2px 0 #000; }
+    #inventory-close {
+      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.3);
+      color: #fff; padding: 4px 12px; font-family: inherit; font-weight: bold;
+      cursor: pointer; border-radius: 3px;
+    }
+    #inventory-close:hover { background: rgba(255, 255, 255, 0.24); }
+    #inventory-body {
       display: flex; flex-direction: column; gap: 10px;
       background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 5px; padding: 12px; overflow-y: auto;
     }
     .inv-section-head {
-      display: flex; align-items: center; justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
       font-size: 12px; font-weight: bold; letter-spacing: 1px; color: #cfe2f2;
     }
-    #crafting-unequip-btn {
+    .inv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .inv-action-btn {
       background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.25);
       color: #fff; font-family: inherit; font-size: 11px; font-weight: bold;
-      padding: 3px 8px; border-radius: 3px; cursor: pointer;
+      padding: 4px 9px; border-radius: 3px; cursor: pointer;
     }
-    #crafting-unequip-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.2); }
-    #crafting-unequip-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-    #crafting-swap-hint {
+    .inv-action-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.2); }
+    .inv-action-btn.warn { border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+    .inv-action-btn.warn:hover:not(:disabled) { background: rgba(217, 119, 6, 0.35); }
+    .inv-action-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    #inventory-swap-hint {
       font-size: 11px; line-height: 1.45; color: #9db8cc;
       background: rgba(255, 255, 255, 0.04); padding: 6px 8px; border-radius: 3px;
     }
-    #crafting-hotbar-grid {
-      display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
+    #inventory-hotbar-grid {
+      display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px;
     }
-    #crafting-storage-grid {
-      display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+    @media (max-width: 700px) {
+      #inventory-hotbar-grid { grid-template-columns: repeat(5, 1fr); }
     }
+    #inventory-storage-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    }
+    @media (max-width: 600px) {
+      #inventory-storage-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .inv-cell.dimmed { opacity: 0.35; }
+    #interact-prompt {
+      position: fixed; left: 50%; top: 56%; transform: translateX(-50%);
+      background: rgba(8, 12, 18, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      border-radius: 5px; padding: 6px 12px;
+      color: #f1f5f9; font-size: 12px; font-weight: bold;
+      text-shadow: 1px 1px 0 #000;
+      pointer-events: none; z-index: 12;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+    #interact-prompt.hidden { display: none; }
+    .prompt-badge {
+      font-size: 11px; padding: 1px 7px; border-radius: 3px; letter-spacing: 0.5px;
+    }
+    .prompt-badge.locked { background: rgba(220, 38, 38, 0.35); border: 1px solid #f87171; color: #fecaca; }
+    .prompt-badge.unlocked { background: rgba(22, 163, 74, 0.35); border: 1px solid #4ade80; color: #bbf7d0; }
     .inv-cell {
       position: relative; height: 52px;
       background: rgba(255, 255, 255, 0.07);
@@ -464,8 +551,10 @@
   <div id="damage-vignette"></div>
 
   <div id="crosshair"></div>
+  <div id="interact-prompt" class="hidden"></div>
 
   <div id="hud-actions">
+    <button class="hud-btn" id="hud-inv-btn">[I] Inventory</button>
     <button class="hud-btn" id="hud-craft-btn">[C] Craft</button>
     <button class="hud-btn" id="hud-save-btn">[F5] Save</button>
     <button class="hud-btn" id="freeze-time-btn">[G] Time: Live</button>
@@ -497,24 +586,43 @@
   <div id="crafting-overlay" class="hidden">
     <div id="crafting-panel">
       <div id="crafting-header">
-        <h2>CRAFTING &amp; INVENTORY</h2>
+        <h2>CRAFTING</h2>
         <button id="crafting-close">CLOSE (C)</button>
       </div>
       <div id="crafting-summary"></div>
+      <div id="crafting-tabs" class="cat-tabs"></div>
+      <div id="quick-torch-bar">
+        <span id="quick-torch-hint">Quick Torch</span>
+        <button id="quick-torch-btn">QUICK CRAFT TORCH</button>
+      </div>
       <div id="crafting-body">
         <div id="crafting-list"></div>
-        <div id="crafting-inventory-col">
-          <div class="inv-section-head">
-            <span>HOTBAR (1–0)</span>
-            <button id="crafting-unequip-btn" disabled>Move to Storage</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="inventory-overlay" class="hidden">
+    <div id="inventory-panel">
+      <div id="inventory-header">
+        <h2>INVENTORY</h2>
+        <button id="inventory-close">CLOSE (I)</button>
+      </div>
+      <div id="inventory-tabs" class="cat-tabs"></div>
+      <div id="inventory-body">
+        <div class="inv-section-head">
+          <span>HOTBAR (1–0)</span>
+          <div class="inv-actions">
+            <button class="inv-action-btn" id="inventory-unequip-btn" disabled>Move to Backpack</button>
+            <button class="inv-action-btn warn" id="inventory-drop-one-btn" disabled>Drop 1</button>
+            <button class="inv-action-btn warn" id="inventory-drop-all-btn" disabled>Drop Stack</button>
           </div>
-          <div id="crafting-hotbar-grid"></div>
-          <div id="crafting-swap-hint"></div>
-          <div class="inv-section-head">
-            <span>CRAFTED ITEMS &amp; STORAGE</span>
-          </div>
-          <div id="crafting-storage-grid"></div>
         </div>
+        <div id="inventory-hotbar-grid"></div>
+        <div id="inventory-swap-hint"></div>
+        <div class="inv-section-head">
+          <span>BACKPACK STORAGE</span>
+        </div>
+        <div id="inventory-storage-grid"></div>
       </div>
     </div>
   </div>
@@ -536,9 +644,9 @@
   <div id="overlay" class="hidden">
     <h1>PAUSED</h1>
     <p>
-      <kbd>WASD</kbd> move &nbsp;·&nbsp; <kbd>Shift</kbd> sprint &nbsp;·&nbsp; <kbd>Space</kbd> jump &nbsp;·&nbsp; <kbd>C</kbd> crafting &amp; inventory<br />
-      <kbd>Left Click</kbd> mine / harvest / attack &nbsp;·&nbsp; <kbd>Right Click</kbd> place block or torch / till (Hoe) / eat food<br />
-      <kbd>F</kbd> eat held food &nbsp;·&nbsp; <kbd>1</kbd>-<kbd>9</kbd>, <kbd>0</kbd> / scroll select slot &nbsp;·&nbsp; <kbd>V</kbd> camera view<br />
+      <kbd>WASD</kbd> move &nbsp;·&nbsp; <kbd>Shift</kbd> sprint &nbsp;·&nbsp; <kbd>Space</kbd> jump &nbsp;·&nbsp; <kbd>I</kbd>/<kbd>Tab</kbd> inventory &nbsp;·&nbsp; <kbd>C</kbd> crafting<br />
+      <kbd>Left Click</kbd> mine / harvest / attack &nbsp;·&nbsp; <kbd>Right Click</kbd> place / till / eat &nbsp;·&nbsp; <kbd>E</kbd> interact (door / NPC)<br />
+      <kbd>R</kbd> lock/unlock door &nbsp;·&nbsp; <kbd>Q</kbd> drop held item &nbsp;·&nbsp; <kbd>F</kbd> eat food &nbsp;·&nbsp; <kbd>1</kbd>-<kbd>0</kbd> select slot &nbsp;·&nbsp; <kbd>V</kbd> camera<br />
       <kbd>T</kbd> advance time &nbsp;·&nbsp; <kbd>G</kbd> freeze time &nbsp;·&nbsp; <kbd>Y</kbd> cycle weather &nbsp;·&nbsp; <kbd>H</kbd> freeze weather &nbsp;·&nbsp; <kbd>F5</kbd> save
     </p>
     <div class="overlay-actions">

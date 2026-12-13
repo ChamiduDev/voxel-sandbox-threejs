@@ -10,34 +10,39 @@ import {
   isMaterialItem,
   getItemName
 } from '../items/Items.js';
-import { HOTBAR_SIZE } from './HUD.js';
 
 const SUMMARY_ITEMS = [WOOD, PLANKS, ITEM_STICK, COAL_ORE, COBBLESTONE, ITEM_TORCH, FOOD_RAW_MEAT];
-const SLOT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+
+const CRAFT_CATEGORIES = [
+  { id: 'all', label: 'All' },
+  { id: 'lighting', label: 'Light & Doors' },
+  { id: 'tools', label: 'Tools' },
+  { id: 'building', label: 'Building' },
+  { id: 'food', label: 'Food' }
+];
 
 export class CraftingUI {
-  constructor({ hud, atlasCanvas, onOpenChange, onCraft, onInventorySwap }) {
+  constructor({ hud, atlasCanvas, onOpenChange, onCraft }) {
     this.hud = hud;
     this.atlasCanvas = atlasCanvas;
     this.onOpenChange = onOpenChange || null;
     this.onCraft = onCraft || null;
-    this.onInventorySwap = onInventorySwap || null;
 
     this.isOpen = false;
-    this.picked = null; // null | { source: 'storage', item } | { source: 'hotbar', index }
+    this.activeCategory = 'all';
 
     this.overlayEl = document.getElementById('crafting-overlay');
     this.summaryEl = document.getElementById('crafting-summary');
+    this.tabsEl = document.getElementById('crafting-tabs');
+    this.quickTorchBtn = document.getElementById('quick-torch-btn');
+    this.quickTorchHint = document.getElementById('quick-torch-hint');
     this.listEl = document.getElementById('crafting-list');
-    this.hotbarGridEl = document.getElementById('crafting-hotbar-grid');
-    this.storageGridEl = document.getElementById('crafting-storage-grid');
-    this.swapHintEl = document.getElementById('crafting-swap-hint');
-    this.unequipBtn = document.getElementById('crafting-unequip-btn');
     this.closeBtn = document.getElementById('crafting-close');
 
     this.rows = [];
     this.summaryChips = [];
     this.buildSummary();
+    this.buildTabs();
     this.buildRecipes();
 
     if (this.closeBtn) {
@@ -47,15 +52,10 @@ export class CraftingUI {
       });
     }
 
-    if (this.unequipBtn) {
-      this.unequipBtn.addEventListener('click', (e) => {
+    if (this.quickTorchBtn) {
+      this.quickTorchBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (this.picked && this.picked.source === 'hotbar') {
-          this.hud.unequipHotbarSlot(this.picked.index);
-          this.picked = null;
-          this.refresh();
-          if (this.onInventorySwap) this.onInventorySwap();
-        }
+        this.quickCraftTorch();
       });
     }
 
@@ -112,6 +112,23 @@ export class CraftingUI {
 
       this.summaryEl.appendChild(chip);
       this.summaryChips.push({ item, num });
+    }
+  }
+
+  buildTabs() {
+    if (!this.tabsEl) return;
+    this.tabsEl.innerHTML = '';
+    for (const cat of CRAFT_CATEGORIES) {
+      const btn = document.createElement('button');
+      btn.className = 'cat-tab' + (cat.id === this.activeCategory ? ' active' : '');
+      btn.textContent = cat.label;
+      btn.dataset.cat = cat.id;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.activeCategory = cat.id;
+        this.refresh();
+      });
+      this.tabsEl.appendChild(btn);
     }
   }
 
@@ -178,173 +195,35 @@ export class CraftingUI {
 
       row.appendChild(info);
 
+      const actions = document.createElement('div');
+      actions.className = 'craft-actions';
+
       const btn = document.createElement('button');
       btn.className = 'craft-btn';
       btn.textContent = 'CRAFT';
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.craft(recipe);
+        this.craft(recipe, 1);
       });
-      row.appendChild(btn);
+      actions.appendChild(btn);
+
+      const btnMax = document.createElement('button');
+      btnMax.className = 'craft-btn secondary';
+      btnMax.textContent = '×5';
+      btnMax.title = 'Craft up to 5 times';
+      btnMax.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.craft(recipe, 5);
+      });
+      actions.appendChild(btnMax);
+
+      row.appendChild(actions);
 
       this.listEl.appendChild(row);
-      this.rows.push({ recipe, row, ingSpans, btn });
+      this.rows.push({ recipe, row, ingSpans, btn, btnMax });
     }
   }
 
-  /* ------------------------------------------------------------------ */
-  /*  Hotbar & Crafted Storage interactive grids                        */
-  /* ------------------------------------------------------------------ */
-  renderInventoryGrids() {
-    if (this.hotbarGridEl) {
-      this.hotbarGridEl.innerHTML = '';
-      for (let i = 0; i < HOTBAR_SIZE; i++) {
-        const item = this.hud.hotbarSlots[i];
-        const cell = document.createElement('div');
-        const isPicked = this.picked && this.picked.source === 'hotbar' && this.picked.index === i;
-        cell.className =
-          'inv-cell' +
-          (item === null ? ' empty' : '') +
-          (isPicked ? ' picked' : '') +
-          (this.picked && !isPicked ? ' targetable' : '');
-        cell.title = item !== null ? `${getItemName(item, BLOCK_DEFS)} (Right-click to move to storage)` : `Empty Hotbar Slot ${SLOT_KEYS[i]}`;
-
-        const keyBadge = document.createElement('span');
-        keyBadge.className = 'inv-key';
-        keyBadge.textContent = SLOT_KEYS[i];
-        cell.appendChild(keyBadge);
-
-        if (item !== null) {
-          cell.appendChild(this.createItemIcon(item, 32));
-          if (!isTool(item)) {
-            const cnt = document.createElement('span');
-            cnt.className = 'inv-count';
-            cnt.textContent = String(this.hud.getItemCount(item));
-            cell.appendChild(cnt);
-          }
-        }
-
-        cell.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.handleHotbarCellClick(i);
-        });
-
-        cell.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (item !== null) {
-            this.hud.unequipHotbarSlot(i);
-            this.picked = null;
-            this.refresh();
-            if (this.onInventorySwap) this.onInventorySwap();
-          }
-        });
-
-        this.hotbarGridEl.appendChild(cell);
-      }
-    }
-
-    if (this.storageGridEl) {
-      this.storageGridEl.innerHTML = '';
-      const storageItems = this.hud.getStorageItems();
-
-      if (storageItems.length === 0) {
-        const emptyMsg = document.createElement('div');
-        emptyMsg.className = 'storage-empty';
-        emptyMsg.textContent = 'No extra items in storage. Crafted items overflow here when all 10 hotbar slots are full.';
-        this.storageGridEl.appendChild(emptyMsg);
-      } else {
-        for (const entry of storageItems) {
-          const isPicked = this.picked && this.picked.source === 'storage' && this.picked.item === entry.item;
-          const cell = document.createElement('div');
-          cell.className = 'inv-cell storage-cell' + (isPicked ? ' picked' : '');
-          cell.title = `${getItemName(entry.item, BLOCK_DEFS)} — Click to equip/swap onto Hotbar`;
-
-          cell.appendChild(this.createItemIcon(entry.item, 32));
-
-          const name = document.createElement('span');
-          name.className = 'storage-name';
-          name.textContent = getItemName(entry.item, BLOCK_DEFS);
-          cell.appendChild(name);
-
-          if (!entry.infinite && !isTool(entry.item)) {
-            const cnt = document.createElement('span');
-            cnt.className = 'inv-count';
-            cnt.textContent = String(entry.count);
-            cell.appendChild(cnt);
-          }
-
-          cell.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.handleStorageCellClick(entry.item);
-          });
-
-          this.storageGridEl.appendChild(cell);
-        }
-      }
-    }
-
-    // Update hint & unequip button
-    if (this.swapHintEl) {
-      if (!this.picked) {
-        this.swapHintEl.textContent = 'Click a Storage item or Hotbar slot to move/swap. Right-click a Hotbar slot to store.';
-      } else if (this.picked.source === 'storage') {
-        this.swapHintEl.textContent = `Selected ${getItemName(this.picked.item, BLOCK_DEFS)} — click any Hotbar slot (1–0) to place or swap.`;
-      } else {
-        const cur = this.hud.hotbarSlots[this.picked.index];
-        this.swapHintEl.textContent = `Selected Slot ${SLOT_KEYS[this.picked.index]} (${getItemName(cur, BLOCK_DEFS)}) — click another Hotbar slot to swap, or Move to Storage.`;
-      }
-    }
-
-    if (this.unequipBtn) {
-      const canUnequip =
-        this.picked &&
-        this.picked.source === 'hotbar' &&
-        this.hud.hotbarSlots[this.picked.index] !== null;
-      this.unequipBtn.disabled = !canUnequip;
-    }
-  }
-
-  handleStorageCellClick(item) {
-    if (this.picked && this.picked.source === 'storage' && this.picked.item === item) {
-      this.picked = null;
-    } else if (this.picked && this.picked.source === 'hotbar') {
-      // Swap the picked hotbar slot with this storage item
-      this.hud.assignToHotbarSlot(this.picked.index, item);
-      this.picked = null;
-      if (this.onInventorySwap) this.onInventorySwap();
-    } else {
-      this.picked = { source: 'storage', item };
-    }
-    this.refresh();
-  }
-
-  handleHotbarCellClick(index) {
-    if (!this.picked) {
-      if (this.hud.hotbarSlots[index] !== null) {
-        this.picked = { source: 'hotbar', index };
-      }
-      this.refresh();
-      return;
-    }
-
-    if (this.picked.source === 'storage') {
-      this.hud.assignToHotbarSlot(index, this.picked.item);
-      this.picked = null;
-      if (this.onInventorySwap) this.onInventorySwap();
-    } else if (this.picked.source === 'hotbar') {
-      if (this.picked.index === index) {
-        this.picked = null;
-      } else {
-        this.hud.swapHotbarSlots(this.picked.index, index);
-        this.picked = null;
-        if (this.onInventorySwap) this.onInventorySwap();
-      }
-    }
-    this.refresh();
-  }
-
-  /* ------------------------------------------------------------------ */
   canCraft(recipe) {
     for (const ing of recipe.ingredients) {
       if (!this.hud.hasItem(ing.item, ing.count)) return false;
@@ -352,19 +231,50 @@ export class CraftingUI {
     return true;
   }
 
-  craft(recipe) {
-    if (!this.canCraft(recipe)) return false;
+  maxCraftCount(recipe) {
+    let maxCount = Infinity;
     for (const ing of recipe.ingredients) {
-      this.hud.addItem(ing.item, -ing.count);
+      const have = this.hud.getItemCount(ing.item);
+      maxCount = Math.min(maxCount, Math.floor(have / ing.count));
     }
-    this.hud.addItem(recipe.output.item, recipe.output.count);
+    return Number.isFinite(maxCount) ? maxCount : 0;
+  }
+
+  craft(recipe, times = 1) {
+    const possible = Math.min(times, this.maxCraftCount(recipe));
+    if (possible <= 0) return false;
+    for (const ing of recipe.ingredients) {
+      this.hud.addItem(ing.item, -(ing.count * possible));
+    }
+    const totalOut = recipe.output.count * possible;
+    this.hud.addItem(recipe.output.item, totalOut);
     this.refresh();
 
-    const onHotbar = this.hud.hotbarSlots.includes(recipe.output.item);
-    const dest = onHotbar ? '' : ' (Stored in Crafting Menu)';
-    this.hud.showToast(`Crafted ${getItemName(recipe.output.item, BLOCK_DEFS)} ×${recipe.output.count}${dest}`, 1.8);
+    this.hud.showToast(`Crafted ${getItemName(recipe.output.item, BLOCK_DEFS)} ×${totalOut}`, 1.8);
     if (this.onCraft) this.onCraft(recipe);
     return true;
+  }
+
+  quickCraftTorch() {
+    const coalRecipe = CRAFTING_RECIPES.find((r) => r.id === 'craft_torches');
+    const woodRecipe = CRAFTING_RECIPES.find((r) => r.id === 'craft_torches_wood');
+    if (coalRecipe && this.canCraft(coalRecipe)) {
+      return this.craft(coalRecipe, 1);
+    }
+    if (woodRecipe && this.canCraft(woodRecipe)) {
+      return this.craft(woodRecipe, 1);
+    }
+    const stickRecipe = CRAFTING_RECIPES.find((r) => r.id === 'craft_sticks');
+    if (
+      stickRecipe &&
+      this.canCraft(stickRecipe) &&
+      (this.hud.hasItem(COAL_ORE, 1) || this.hud.hasItem(WOOD, 1))
+    ) {
+      this.craft(stickRecipe, 1);
+      if (coalRecipe && this.canCraft(coalRecipe)) return this.craft(coalRecipe, 1);
+      if (woodRecipe && this.canCraft(woodRecipe)) return this.craft(woodRecipe, 1);
+    }
+    return false;
   }
 
   refresh() {
@@ -372,9 +282,42 @@ export class CraftingUI {
       s.num.textContent = String(this.hud.getItemCount(s.item));
     }
 
+    if (this.tabsEl) {
+      for (const btn of this.tabsEl.querySelectorAll('.cat-tab')) {
+        btn.classList.toggle('active', btn.dataset.cat === this.activeCategory);
+      }
+    }
+
+    if (this.quickTorchBtn) {
+      const coalRecipe = CRAFTING_RECIPES.find((r) => r.id === 'craft_torches');
+      const woodRecipe = CRAFTING_RECIPES.find((r) => r.id === 'craft_torches_wood');
+      const stickRecipe = CRAFTING_RECIPES.find((r) => r.id === 'craft_sticks');
+      const canCoal = coalRecipe && this.canCraft(coalRecipe);
+      const canWood = woodRecipe && this.canCraft(woodRecipe);
+      const canAutoStick =
+        stickRecipe &&
+        this.canCraft(stickRecipe) &&
+        (this.hud.hasItem(COAL_ORE, 1) || this.hud.hasItem(WOOD, 1));
+      const canQuick = Boolean(canCoal || canWood || canAutoStick);
+      this.quickTorchBtn.disabled = !canQuick;
+      if (this.quickTorchHint) {
+        if (canCoal) this.quickTorchHint.textContent = 'Uses 1 Stick + 1 Coal → 4 Torches';
+        else if (canWood) this.quickTorchHint.textContent = 'Uses 1 Stick + 1 Wood → 2 Torches';
+        else if (canAutoStick) this.quickTorchHint.textContent = 'Auto-crafts Sticks + Wood/Coal → Torches';
+        else this.quickTorchHint.textContent = 'Needs Stick (or 2 Planks) + Wood or Coal';
+      }
+    }
+
     for (const r of this.rows) {
+      const matches = this.activeCategory === 'all' || r.recipe.category === this.activeCategory;
+      r.row.style.display = matches ? '' : 'none';
       const ok = this.canCraft(r.recipe);
+      const maxC = this.maxCraftCount(r.recipe);
       r.btn.disabled = !ok;
+      if (r.btnMax) {
+        r.btnMax.disabled = maxC < 2;
+        r.btnMax.textContent = maxC >= 2 && maxC < 5 ? `×${maxC}` : '×5';
+      }
       r.row.classList.toggle('craftable', ok);
       for (const { ing, chip, txt } of r.ingSpans) {
         const have = this.hud.getItemCount(ing.item);
@@ -383,14 +326,11 @@ export class CraftingUI {
         txt.textContent = `${getItemName(ing.item, BLOCK_DEFS)} (${have}/${ing.count})`;
       }
     }
-
-    this.renderInventoryGrids();
   }
 
   open() {
     if (this.isOpen) return;
     this.isOpen = true;
-    this.picked = null;
     this.refresh();
     if (this.overlayEl) this.overlayEl.classList.remove('hidden');
     if (this.onOpenChange) this.onOpenChange(true);
@@ -399,7 +339,6 @@ export class CraftingUI {
   close() {
     if (!this.isOpen) return;
     this.isOpen = false;
-    this.picked = null;
     if (this.overlayEl) this.overlayEl.classList.add('hidden');
     if (this.onOpenChange) this.onOpenChange(false);
   }

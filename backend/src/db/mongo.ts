@@ -27,6 +27,7 @@ export interface WorldDoc {
   berryTimers: Array<[string, number]>;
   torches: Array<{ x: number; y: number; z: number; nx?: number; ny?: number; nz?: number }>;
   doorOwners: Array<[string, string]>;
+  doorLocks?: Array<[string, boolean]>;
   environment: EnvironmentState;
   updatedAt: Date;
 }

@@ -25,6 +25,8 @@ interface ClientConnection {
   lastInventory?: unknown;
   thirdPerson?: boolean;
   knownEntities: Map<string, string>;
+  knownTorches: Map<string, string>;
+  knownDrops: Set<string>;
 }
 
 const DAY_PHASE_SECONDS = 48 * 60; // 48 minutes actual daytime (time 0.25..0.75)
@@ -44,12 +46,14 @@ export class MapRoom {
   private removedDropIds: string[] = [];
   private pendingBlockChanges: BlockChange[] = [];
   private pendingTorchChanges: TorchChange[] = [];
+  private pendingDoorLockChanges: Array<{ x: number; y: number; z: number; locked: boolean; playerId: string }> = [];
 
   private seed = 1337;
   private blockStore = new SparseBlockStore();
   private berryTimers = new Map<string, number>();
   private torchMap = new Map<string, { x: number; y: number; z: number; nx: number; ny: number; nz: number }>();
   private doorOwners = new Map<string, string>();
+  private doorLocks = new Map<string, boolean>();
   private bounds = { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
   private expandedChunks = 0;
   private terrain!: TerrainQuery;
@@ -139,6 +143,15 @@ export class MapRoom {
       for (const [k, ownerId] of doc.doorOwners) {
         if (typeof k === 'string' && typeof ownerId === 'string') {
           this.doorOwners.set(k, ownerId);
+        }
+      }
+    }
+
+    this.doorLocks.clear();
+    if (Array.isArray(doc.doorLocks)) {
+      for (const [k, locked] of doc.doorLocks) {
+        if (typeof k === 'string' && typeof locked === 'boolean') {
+          this.doorLocks.set(k, locked);
         }
       }
     }
@@ -250,10 +263,12 @@ export class MapRoom {
     this.removedDropIds.length = 0;
     this.pendingBlockChanges.length = 0;
     this.pendingTorchChanges.length = 0;
+    this.pendingDoorLockChanges.length = 0;
     this.blockStore.clear();
     this.berryTimers.clear();
     this.torchMap.clear();
     this.doorOwners.clear();
+    this.doorLocks.clear();
 
     // Clear saved player positions/inventories in MongoDB
     await playersCol().updateMany({}, { $unset: { savedState: '' }, $set: { updatedAt: new Date() } });
@@ -439,13 +454,14 @@ export class MapRoom {
       existing.ws.close(4000, 'Replaced by new session');
     }
 
+    const spawn = this.getSpawnPoint();
     const player: LivePlayerState = {
       id: playerId,
       displayName,
       characterConfig,
-      x: savedState?.x ?? 4096.5,
-      y: savedState?.y ?? 40,
-      z: savedState?.z ?? 4096.5,
+      x: savedState?.x ?? spawn.x,
+      y: savedState?.y ?? spawn.y,
+      z: savedState?.z ?? spawn.z,
       yaw: savedState?.yaw ?? 0,
       pitch: savedState?.pitch ?? 0,
       vx: 0,
@@ -463,6 +479,11 @@ export class MapRoom {
       updatedAt: Date.now(),
     };
 
+    const knownTorches = new Map<string, string>();
+    for (const [k, t] of this.torchMap.entries()) {
+      knownTorches.set(k, `${t.nx},${t.ny},${t.nz}`);
+    }
+
     this.clients.set(playerId, {
       ws,
       role,
@@ -470,12 +491,15 @@ export class MapRoom {
       lastInventory: savedState?.inventory,
       thirdPerson: savedState?.thirdPerson,
       knownEntities: new Map(),
+      knownTorches,
+      knownDrops: new Set(),
     });
 
     this.ensureWildlifeNear(player.x, player.y, player.z);
 
     const torches = Array.from(this.torchMap.values());
     const doorOwners = Array.from(this.doorOwners.entries());
+    const doorLocks = Array.from(this.doorLocks.entries());
 
     this.sendJson(ws, {
       type: 'welcome',
@@ -487,6 +511,7 @@ export class MapRoom {
       environment: this.getEnvironment(),
       torches,
       doorOwners,
+      doorLocks,
       savedState,
       serverTime: Date.now(),
     });
@@ -630,15 +655,26 @@ export class MapRoom {
 
         if (isDoorExisting) {
           const ownerId = this.doorOwners.get(key);
-          if (conn.role !== 'owner' && ownerId && ownerId !== playerId) {
+          const isUnlocked = this.doorLocks.get(key) === false;
+          const isBreaking = blockType === 0;
+          const allowed =
+            conn.role === 'owner' ||
+            !ownerId ||
+            ownerId === playerId ||
+            (!isBreaking && isUnlocked);
+          if (!allowed) {
             this.sendJson(conn.ws, { type: 'block_revert', x, y, z, blockType: existingType });
             return;
           }
-          if (blockType === 0) {
+          if (isBreaking) {
             this.doorOwners.delete(key);
+            this.doorLocks.delete(key);
           }
         } else if (isDoorNew && !this.doorOwners.has(key)) {
           this.doorOwners.set(key, playerId);
+          if (!this.doorLocks.has(key)) {
+            this.doorLocks.set(key, true);
+          }
         }
 
         this.blockStore.set(x, y, z, blockType);
@@ -680,12 +716,33 @@ export class MapRoom {
         this.dirty = true;
         this.pendingTorchChanges.push({ x, y, z, nx, ny, nz, action, playerId });
       }
+    } else if (msg.type === 'door_lock') {
+      const x = Number(msg.x);
+      const y = Number(msg.y);
+      const z = Number(msg.z);
+      const locked = Boolean(msg.locked);
+      if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z)) {
+        const key = `${x},${y},${z}`;
+        const ownerId = this.doorOwners.get(key);
+        if (conn.role !== 'owner' && ownerId && ownerId !== playerId) {
+          return;
+        }
+        this.doorLocks.set(key, locked);
+        this.doorLocks.set(`${x},${y + 1},${z}`, locked);
+        this.dirty = true;
+        this.pendingDoorLockChanges.push({ x, y, z, locked, playerId });
+      }
     } else if (msg.type === 'drop_spawn') {
       const id = typeof msg.id === 'string' ? msg.id : '';
       if (!id) return;
+      const rawType = msg.itemType;
+      const itemType =
+        typeof rawType === 'string' && rawType.length > 0 && rawType.length <= 64
+          ? rawType
+          : Number(rawType) || 0;
       this.drops.set(id, {
         id,
-        type: Number(msg.itemType) || 0,
+        type: itemType,
         count: Number(msg.count) || 1,
         x: Number(msg.x) || 0,
         y: Number(msg.y) || 0,
@@ -762,6 +819,7 @@ export class MapRoom {
       // Skip all entity/animal/weather simulation to keep CPU idle.
       this.pendingBlockChanges.length = 0;
       this.pendingTorchChanges.length = 0;
+      this.pendingDoorLockChanges.length = 0;
       this.removedDropIds.length = 0;
       return;
     }
@@ -781,6 +839,7 @@ export class MapRoom {
     if (this.clients.size === 0) {
       this.pendingBlockChanges.length = 0;
       this.pendingTorchChanges.length = 0;
+      this.pendingDoorLockChanges.length = 0;
       this.removedDropIds.length = 0;
       return;
     }
@@ -870,15 +929,65 @@ export class MapRoom {
       }
 
       const nearbyDrops: LiveDropState[] = [];
+      const seenDropIds = new Set<string>();
       for (const d of this.drops.values()) {
         if (isWithinRadius(conn.player.x, conn.player.y, conn.player.z, d.x, d.y, d.z, this.interestRadius)) {
-          nearbyDrops.push(d);
+          seenDropIds.add(d.id);
+          if (!conn.knownDrops.has(d.id)) {
+            conn.knownDrops.add(d.id);
+            nearbyDrops.push(d);
+          }
+        }
+      }
+      const removedDropIds: string[] = [];
+      for (const knownDropId of conn.knownDrops) {
+        if (!seenDropIds.has(knownDropId)) {
+          conn.knownDrops.delete(knownDropId);
+          removedDropIds.push(knownDropId);
         }
       }
 
-      const nearbyTorches = this.pendingTorchChanges.filter((t) =>
-        isWithinRadius(conn.player.x, conn.player.y, conn.player.z, t.x + 0.5, t.y + 0.5, t.z + 0.5, this.interestRadius)
-      );
+      const pendingTorchByKey = new Map<string, TorchChange>();
+      for (const tc of this.pendingTorchChanges) {
+        pendingTorchByKey.set(`${tc.x},${tc.y},${tc.z}`, tc);
+      }
+
+      const nearbyTorches: TorchChange[] = [];
+      const seenTorchKeys = new Set<string>();
+      for (const [key, t] of this.torchMap.entries()) {
+        if (isWithinRadius(conn.player.x, conn.player.y, conn.player.z, t.x + 0.5, t.y + 0.5, t.z + 0.5, this.interestRadius)) {
+          seenTorchKeys.add(key);
+          const sig = `${t.nx},${t.ny},${t.nz}`;
+          if (conn.knownTorches.get(key) !== sig) {
+            conn.knownTorches.set(key, sig);
+            const pending = pendingTorchByKey.get(key);
+            nearbyTorches.push({
+              x: t.x,
+              y: t.y,
+              z: t.z,
+              nx: t.nx,
+              ny: t.ny,
+              nz: t.nz,
+              action: 'add',
+              playerId: pending?.playerId || 'server',
+            });
+          }
+        }
+      }
+      for (const knownKey of conn.knownTorches.keys()) {
+        if (!seenTorchKeys.has(knownKey)) {
+          conn.knownTorches.delete(knownKey);
+          const [tx, ty, tz] = knownKey.split(',').map(Number);
+          const pending = pendingTorchByKey.get(knownKey);
+          nearbyTorches.push({
+            x: tx,
+            y: ty,
+            z: tz,
+            action: 'remove',
+            playerId: pending?.playerId || 'server',
+          });
+        }
+      }
 
       const nearbyCorpses = [];
       for (const corpse of this.corpses.values()) {
@@ -895,6 +1004,10 @@ export class MapRoom {
         }
       }
 
+      const nearbyDoorLocks = this.pendingDoorLockChanges.filter((dl) =>
+        isWithinRadius(conn.player.x, conn.player.y, conn.player.z, dl.x + 0.5, dl.y + 0.5, dl.z + 0.5, this.interestRadius)
+      );
+
       this.sendJson(conn.ws, {
         type: 'tick',
         tick: this.tickCount,
@@ -906,14 +1019,16 @@ export class MapRoom {
         entities: changedEntities,
         removedEntityIds,
         drops: nearbyDrops,
-        removedDropIds: this.removedDropIds,
+        removedDropIds,
         blockChanges,
         torchChanges: nearbyTorches,
+        doorLockChanges: nearbyDoorLocks,
       });
     }
 
     this.pendingBlockChanges.length = 0;
     this.pendingTorchChanges.length = 0;
+    this.pendingDoorLockChanges.length = 0;
     this.removedDropIds.length = 0;
   }
 
@@ -970,6 +1085,7 @@ export class MapRoom {
 
     const torches = Array.from(this.torchMap.values());
     const doorOwners = Array.from(this.doorOwners.entries());
+    const doorLocks = Array.from(this.doorLocks.entries());
     const berryTimers = Array.from(this.berryTimers.entries());
 
     const worldDoc: WorldDoc = {
@@ -982,6 +1098,7 @@ export class MapRoom {
       berryTimers,
       torches,
       doorOwners,
+      doorLocks,
       environment: { ...this.environment },
       updatedAt: new Date(),
     };

@@ -192,6 +192,7 @@ export class World {
     this.modifiedBlocks = new Map();
     this.berryTimers = new Map();
     this.doorOwners = new Map();
+    this.doorLocks = new Map();
     this.treePositions = [];
     this.seed = 0;
 
@@ -241,6 +242,7 @@ export class World {
     this.modifiedBlocks.clear();
     this.berryTimers.clear();
     this.doorOwners.clear();
+    this.doorLocks.clear();
 
     this.streamingMode = true;
     this.worldSize = worldSize;
@@ -533,7 +535,8 @@ export class World {
       berryTimers.push([key, Math.max(0.1, Number(timeLeft.toFixed(2)))]);
     }
     const doorOwners = Array.from(this.doorOwners.entries());
-    return { seed: this.seed, blocks, berryTimers, doorOwners };
+    const doorLocks = Array.from(this.doorLocks.entries());
+    return { seed: this.seed, blocks, berryTimers, doorOwners, doorLocks };
   }
 
   reset(newSeed = 0) {
@@ -541,6 +544,7 @@ export class World {
     this.modifiedBlocks.clear();
     this.berryTimers.clear();
     this.doorOwners.clear();
+    this.doorLocks.clear();
     this.dirtyChunks.clear();
     this.treePositions = [];
 
@@ -589,6 +593,14 @@ export class World {
       for (const [key, ownerId] of data.doorOwners) {
         if (typeof key === 'string' && typeof ownerId === 'string') {
           this.doorOwners.set(key, ownerId);
+        }
+      }
+    }
+    this.doorLocks.clear();
+    if (Array.isArray(data.doorLocks)) {
+      for (const [key, locked] of data.doorLocks) {
+        if (typeof key === 'string' && typeof locked === 'boolean') {
+          this.doorLocks.set(key, locked);
         }
       }
     }

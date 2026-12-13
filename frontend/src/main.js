@@ -8,6 +8,7 @@ import { DayNightWeather } from './environment/DayNightWeather.js';
 import { MobManager } from './entities/MobManager.js';
 import { HUD } from './ui/HUD.js';
 import { CraftingUI } from './ui/CraftingUI.js';
+import { InventoryUI } from './ui/InventoryUI.js';
 import { NpcTradeUI } from './ui/NpcTradeUI.js';
 import { SettingsUI } from './ui/SettingsUI.js';
 import { TouchControls, isMobileDevice } from './ui/TouchControls.js';
@@ -73,7 +74,9 @@ const overlay = document.getElementById('overlay');
 const playBtn = document.getElementById('play-btn');
 const newWorldBtn = document.getElementById('new-world-btn');
 const respawnBtn = document.getElementById('respawn-btn');
+const hudInvBtn = document.getElementById('hud-inv-btn');
 const hudCraftBtn = document.getElementById('hud-craft-btn');
+const interactPromptEl = document.getElementById('interact-prompt');
 const hudSaveBtn = document.getElementById('hud-save-btn');
 const freezeTimeBtn = document.getElementById('freeze-time-btn');
 const freezeWeatherBtn = document.getElementById('freeze-weather-btn');
@@ -152,8 +155,37 @@ if (saveManager.hasSave() && saveManager.load()) {
 const mobManager = new MobManager(world, scene, player, hud, camera, environment);
 mobManager.onItemPickup = () => {
   if (craftingUI.isOpen) craftingUI.refresh();
+  if (inventoryUI.isOpen) inventoryUI.refresh();
   saveGame(false);
 };
+
+const _dropLookDir = new THREE.Vector3();
+function dropItemToWorld(item, count = 1) {
+  if (item === null || item === undefined || count <= 0) return false;
+  if (hud.isInfiniteItem(item)) {
+    hud.showToast('Starter tools cannot be dropped', 1.4);
+    return false;
+  }
+  const available = hud.getItemCount(item);
+  const actualCount = Math.min(count, available);
+  if (actualCount <= 0) return false;
+
+  hud.addItem(item, -actualCount);
+  player.getLookDir(_dropLookDir);
+  const sx = player.position.x + _dropLookDir.x * 1.25;
+  const sy = player.position.y + 1.2;
+  const sz = player.position.z + _dropLookDir.z * 1.25;
+  mobManager.spawnDrop(item, actualCount, sx, sy, sz, {
+    vx: _dropLookDir.x * 4.2,
+    vy: 2.8,
+    vz: _dropLookDir.z * 4.2,
+    pickupDelay: 1.1
+  });
+  if (craftingUI.isOpen) craftingUI.refresh();
+  if (inventoryUI.isOpen) inventoryUI.refresh();
+  saveGame(false);
+  return true;
+}
 
 const interaction = new BlockInteraction({
   world,
@@ -165,6 +197,7 @@ const interaction = new BlockInteraction({
   torchManager,
   onStateChange: () => {
     if (craftingUI.isOpen) craftingUI.refresh();
+    if (inventoryUI.isOpen) inventoryUI.refresh();
     saveGame(false);
   }
 });
@@ -185,19 +218,40 @@ const craftingUI = new CraftingUI({
   atlasCanvas: world.atlas.canvas,
   onOpenChange: (isOpen) => {
     if (isOpen) {
+      if (inventoryUI.isOpen) inventoryUI.close();
       interaction.setLeftDown(false);
       clearMoveInput();
       overlay.classList.add('hidden');
       if (document.pointerLockElement) document.exitPointerLock();
-    } else if (!player.dead && !isResetting) {
+    } else if (!player.dead && !isResetting && !inventoryUI.isOpen) {
       requestLock();
     }
   },
   onCraft: () => {
+    if (inventoryUI.isOpen) inventoryUI.refresh();
     saveGame(false);
+  }
+});
+
+const inventoryUI = new InventoryUI({
+  hud,
+  atlasCanvas: world.atlas.canvas,
+  onOpenChange: (isOpen) => {
+    if (isOpen) {
+      if (craftingUI.isOpen) craftingUI.close();
+      interaction.setLeftDown(false);
+      clearMoveInput();
+      overlay.classList.add('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else if (!player.dead && !isResetting && !craftingUI.isOpen) {
+      requestLock();
+    }
   },
   onInventorySwap: () => {
     saveGame(false);
+  },
+  onDropItem: (item, count) => {
+    dropItemToWorld(item, count);
   }
 });
 
@@ -209,6 +263,7 @@ function startNewGame() {
   saveManager.clear();
   clearMoveInput();
   craftingUI.close();
+  inventoryUI.close();
 
   const newSeed = Math.floor(Math.random() * 100000) + 1;
   world.reset(newSeed);
@@ -367,6 +422,13 @@ respawnBtn.addEventListener('click', (e) => {
   handleRespawn();
 });
 
+if (hudInvBtn) {
+  hudInvBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!player.dead) inventoryUI.toggle();
+  });
+}
+
 hudCraftBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   if (!player.dead) craftingUI.toggle();
@@ -444,7 +506,7 @@ const inGameAdminUI = new InGameAdminUI({
       clearMoveInput();
       overlay.classList.add('hidden');
       if (document.pointerLockElement) document.exitPointerLock();
-    } else if (!player.dead && !craftingUI.isOpen) {
+    } else if (!player.dead && !craftingUI.isOpen && !inventoryUI.isOpen) {
       requestLock();
     }
   }
@@ -487,6 +549,7 @@ mainMenuBtn.addEventListener('click', (e) => {
   interaction.setLeftDown(false);
   clearMoveInput();
   craftingUI.close();
+  inventoryUI.close();
   npcTradeUI.close();
   inGameAdminUI.close();
   touchControls.setVisible(false);
@@ -504,7 +567,7 @@ mainMenuBtn.addEventListener('click', (e) => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (player.dead || craftingUI.isOpen || inGameAdminUI.isOpen) return;
+  if (player.dead || craftingUI.isOpen || inventoryUI.isOpen || inGameAdminUI.isOpen) return;
   if (!document.pointerLockElement) requestLock();
 });
 
@@ -517,14 +580,14 @@ document.addEventListener('pointerlockchange', () => {
     interaction.setLeftDown(false);
     clearMoveInput();
     // Only show pause/escape menu when pointer lock was released while browser still has focus (e.g. Escape key)
-    if (document.hasFocus() && worldLoopStarted && !player.dead && !craftingUI.isOpen && !inGameAdminUI.isOpen) {
+    if (document.hasFocus() && worldLoopStarted && !player.dead && !craftingUI.isOpen && !inventoryUI.isOpen && !inGameAdminUI.isOpen) {
       overlay.classList.remove('hidden');
     }
   }
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen || inGameAdminUI.isOpen) return;
+  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen || inventoryUI.isOpen || inGameAdminUI.isOpen) return;
   const sens = 0.0022;
   player.cameraYaw -= e.movementX * sens;
   player.cameraPitch -= e.movementY * sens;
@@ -537,13 +600,14 @@ document.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mousedown', (e) => {
-  if (isMobileDevice() || player.dead || craftingUI.isOpen || npcTradeUI.isOpen || inGameAdminUI.isOpen) return;
+  if (isMobileDevice() || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || inGameAdminUI.isOpen) return;
   if (
     e.target.closest('#overlay') ||
     e.target.closest('#hotbar') ||
     e.target.closest('#hud-actions') ||
     e.target.closest('#death-overlay') ||
     e.target.closest('#crafting-overlay') ||
+    e.target.closest('#inventory-overlay') ||
     e.target.closest('#touch-controls')
   ) return;
   if (e.button === 0) interaction.setLeftDown(true);
@@ -557,13 +621,13 @@ window.addEventListener('mouseup', (e) => {
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('wheel', (e) => {
-  if (player.dead || craftingUI.isOpen) return;
+  if (player.dead || craftingUI.isOpen || inventoryUI.isOpen) return;
   if (e.deltaY > 0) hud.cycleSlot(1);
   else if (e.deltaY < 0) hud.cycleSlot(-1);
 }, { passive: true });
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'F8' && worldLoopStarted && !player.dead && !craftingUI.isOpen) {
+  if (e.code === 'F8' && worldLoopStarted && !player.dead && !craftingUI.isOpen && !inventoryUI.isOpen) {
     e.preventDefault();
     inGameAdminUI.toggle();
     return;
@@ -592,7 +656,10 @@ window.addEventListener('keydown', (e) => {
     if (npcTradeUI.isOpen) {
       npcTradeUI.close();
       if (!player.dead && !isResetting) requestLock();
-    } else if (!craftingUI.isOpen) {
+    } else if (!craftingUI.isOpen && !inventoryUI.isOpen) {
+      if (interaction.toggleDoorOpenAtTarget()) {
+        return;
+      }
       const npc = mobManager.getNearestNpc(4.5);
       if (npc) {
         interaction.setLeftDown(false);
@@ -603,6 +670,13 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.code === 'KeyR' && !craftingUI.isOpen && !inventoryUI.isOpen && !npcTradeUI.isOpen) {
+    if (interaction.toggleDoorLockAtTarget()) {
+      e.preventDefault();
+      return;
+    }
+  }
+
   if (npcTradeUI.isOpen) {
     if (e.code === 'Escape') {
       npcTradeUI.close();
@@ -611,9 +685,23 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.code === 'KeyI' || e.code === 'Tab') {
+    if (!worldLoopStarted) return;
+    e.preventDefault();
+    inventoryUI.toggle();
+    return;
+  }
+
   if (e.code === 'KeyC') {
     e.preventDefault();
     craftingUI.toggle();
+    return;
+  }
+
+  if (inventoryUI.isOpen) {
+    if (e.code === 'Escape') {
+      inventoryUI.close();
+    }
     return;
   }
 
@@ -634,8 +722,7 @@ window.addEventListener('keydown', (e) => {
     case 'ShiftRight': input.sprint = true; break;
     case 'ArrowUp': input.ascend = true; e.preventDefault(); break;
     case 'ArrowDown': input.descend = true; e.preventDefault(); break;
-    case 'KeyQ': player.cameraYaw += 0.12; if (!player.thirdPerson) player.yaw = player.cameraYaw; break;
-    case 'KeyE': player.cameraYaw -= 0.12; if (!player.thirdPerson) player.yaw = player.cameraYaw; break;
+    case 'KeyQ': dropItemToWorld(hud.getSelectedItem(), 1); break;
     case 'KeyF': interaction.requestEat(); break;
     case 'KeyG': toggleTimeFreeze(); break;
     case 'KeyH': toggleWeatherFreeze(); break;
@@ -757,14 +844,32 @@ function animate() {
   world.update(dt);
   environment.update(dt, player.position);
 
-  const touchActive =
-    worldLoopStarted &&
-    !player.dead &&
-    !craftingUI.isOpen &&
-    !npcTradeUI.isOpen &&
-    !inGameAdminUI.isOpen &&
-    overlay.classList.contains('hidden');
-  touchControls.setVisible(touchActive, Boolean(mobManager.getNearestNpc(4.5)));
+  const nearestNpc = mobManager.getNearestNpc(4.5);
+  const modalOpen =
+    player.dead ||
+    craftingUI.isOpen ||
+    inventoryUI.isOpen ||
+    npcTradeUI.isOpen ||
+    inGameAdminUI.isOpen ||
+    !overlay.classList.contains('hidden');
+
+  if (interactPromptEl) {
+    const prompt = modalOpen ? null : interaction.getInteractionPrompt(nearestNpc);
+    if (prompt && prompt.lines.length > 0) {
+      let html = '';
+      if (prompt.badge) {
+        html += `<span class="prompt-badge ${prompt.badgeClass}">${prompt.badge}</span>`;
+      }
+      html += prompt.lines.map((l) => `<div>${l}</div>`).join('');
+      interactPromptEl.innerHTML = html;
+      interactPromptEl.classList.remove('hidden');
+    } else {
+      interactPromptEl.classList.add('hidden');
+    }
+  }
+
+  const touchActive = worldLoopStarted && !modalOpen;
+  touchControls.setVisible(touchActive, Boolean(nearestNpc));
 
   const holdingTorch =
     player.leftHandTorch ||

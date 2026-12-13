@@ -440,13 +440,99 @@ export class BlockInteraction {
     return y;
   }
 
-  canBreakDoor(x, y, z) {
+  isDoorOwner(x, y, z) {
     if (this.isServerOwner) return true;
     const type = this.world.getBlock(x, y, z);
     const baseY = this.getDoorBaseY(x, y, z, type);
     const owner = this.world.doorOwners?.get(`${x},${baseY},${z}`) || this.world.doorOwners?.get(`${x},${y},${z}`);
     if (!owner) return true;
     return owner === this.playerId;
+  }
+
+  isDoorLocked(x, y, z) {
+    const type = this.world.getBlock(x, y, z);
+    const baseY = this.getDoorBaseY(x, y, z, type);
+    const owner = this.world.doorOwners?.get(`${x},${baseY},${z}`) || this.world.doorOwners?.get(`${x},${y},${z}`);
+    if (!owner) return false;
+    const lockVal = this.world.doorLocks?.get(`${x},${baseY},${z}`);
+    if (typeof lockVal === 'boolean') return lockVal;
+    const altVal = this.world.doorLocks?.get(`${x},${y},${z}`);
+    if (typeof altVal === 'boolean') return altVal;
+    return true;
+  }
+
+  canBreakDoor(x, y, z) {
+    return this.isDoorOwner(x, y, z);
+  }
+
+  canInteractDoor(x, y, z) {
+    return this.isDoorOwner(x, y, z) || !this.isDoorLocked(x, y, z);
+  }
+
+  toggleDoorOpenAtTarget() {
+    if (!this.target || !isDoorBlock(this.target.type)) return false;
+    const t = this.target;
+    if (!this.canInteractDoor(t.x, t.y, t.z)) {
+      this.hud.showToast('This door is locked by its owner!', 2.0);
+      return false;
+    }
+    const baseY = this.getDoorBaseY(t.x, t.y, t.z, t.type);
+    const isClosed = t.type === DOOR_BOTTOM || t.type === DOOR_TOP;
+    this.world.setBlock(t.x, baseY, t.z, isClosed ? DOOR_BOTTOM_OPEN : DOOR_BOTTOM);
+    this.world.setBlock(t.x, baseY + 1, t.z, isClosed ? DOOR_TOP_OPEN : DOOR_TOP);
+    this.player.swing();
+    if (this.onStateChange) this.onStateChange();
+    return true;
+  }
+
+  toggleDoorLockAtTarget() {
+    if (!this.target || !isDoorBlock(this.target.type)) return false;
+    const t = this.target;
+    if (!this.isDoorOwner(t.x, t.y, t.z)) {
+      this.hud.showToast('Only the door owner can lock or unlock this door!', 2.0);
+      return false;
+    }
+    const baseY = this.getDoorBaseY(t.x, t.y, t.z, t.type);
+    const nextLocked = !this.isDoorLocked(t.x, t.y, t.z);
+    this.world.doorLocks?.set(`${t.x},${baseY},${t.z}`, nextLocked);
+    this.world.doorLocks?.set(`${t.x},${baseY + 1},${t.z}`, nextLocked);
+    if (this.gameClient && typeof this.gameClient.sendDoorLock === 'function') {
+      this.gameClient.sendDoorLock(t.x, baseY, t.z, nextLocked);
+    }
+    this.hud.showToast(nextLocked ? 'Door Locked (Owner Only)' : 'Door Unlocked (Anyone can open)', 1.8);
+    if (this.onStateChange) this.onStateChange();
+    return true;
+  }
+
+  getInteractionPrompt(nearestNpc = null) {
+    if (this.target && isDoorBlock(this.target.type)) {
+      const t = this.target;
+      const locked = this.isDoorLocked(t.x, t.y, t.z);
+      const isOwner = this.isDoorOwner(t.x, t.y, t.z);
+      const canUse = this.canInteractDoor(t.x, t.y, t.z);
+      const isClosed = t.type === DOOR_BOTTOM || t.type === DOOR_TOP;
+      const lines = [];
+      if (canUse) {
+        lines.push(`[E / Right-Click] ${isClosed ? 'Open' : 'Close'} Door`);
+      } else {
+        lines.push('Locked — Only owner can open');
+      }
+      if (isOwner) {
+        lines.push(`[R] ${locked ? 'Unlock Door (Allow Anyone)' : 'Lock Door (Owner Only)'}`);
+      }
+      return {
+        badge: locked ? 'LOCKED' : 'OPEN ACCESS',
+        badgeClass: locked ? 'locked' : 'unlocked',
+        lines
+      };
+    }
+    if (nearestNpc) {
+      return { badge: null, badgeClass: '', lines: ['[E] Trade with Villager'] };
+    }
+    if (this.target && this.target.type === BERRY_BUSH_RIPE) {
+      return { badge: null, badgeClass: '', lines: ['[Right-Click] Harvest Wild Berries'] };
+    }
+    return null;
   }
 
   handleMining(dt) {
@@ -527,6 +613,8 @@ export class BlockInteraction {
       this.world.setBlock(t.x, baseY + 1, t.z, AIR);
       this.world.doorOwners?.delete(`${t.x},${baseY},${t.z}`);
       this.world.doorOwners?.delete(`${t.x},${baseY + 1},${t.z}`);
+      this.world.doorLocks?.delete(`${t.x},${baseY},${t.z}`);
+      this.world.doorLocks?.delete(`${t.x},${baseY + 1},${t.z}`);
       if (!this.isServerOwner) {
         this.hud.addItem(ITEM_DOOR, 1);
       }
@@ -589,19 +677,9 @@ export class BlockInteraction {
       return;
     }
 
-    // 1b. Toggle door open/closed on right-click (owner or server owner only)
+    // 1b. Toggle door open/closed on right-click
     if (this.target && isDoorBlock(this.target.type)) {
-      const t = this.target;
-      if (!this.canBreakDoor(t.x, t.y, t.z)) {
-        this.hud.showToast('Only the door owner or server owner can open this door!', 2.0);
-        return;
-      }
-      const baseY = this.getDoorBaseY(t.x, t.y, t.z, t.type);
-      const isClosed = t.type === DOOR_BOTTOM || t.type === DOOR_TOP;
-      this.world.setBlock(t.x, baseY, t.z, isClosed ? DOOR_BOTTOM_OPEN : DOOR_BOTTOM);
-      this.world.setBlock(t.x, baseY + 1, t.z, isClosed ? DOOR_TOP_OPEN : DOOR_TOP);
-      this.player.swing();
-      if (this.onStateChange) this.onStateChange();
+      this.toggleDoorOpenAtTarget();
       return;
     }
 
@@ -659,6 +737,8 @@ export class BlockInteraction {
 
       this.world.doorOwners?.set(`${px},${py},${pz}`, this.playerId);
       this.world.doorOwners?.set(`${px},${py + 1},${pz}`, this.playerId);
+      this.world.doorLocks?.set(`${px},${py},${pz}`, true);
+      this.world.doorLocks?.set(`${px},${py + 1},${pz}`, true);
       this.world.setBlock(px, py, pz, DOOR_BOTTOM);
       this.world.setBlock(px, py + 1, pz, DOOR_TOP);
       this.hud.addItem(ITEM_DOOR, -1);
