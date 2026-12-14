@@ -1129,9 +1129,10 @@ export class World {
               const wx = fallX + dx;
               const wz = fallZ + dz;
               if (wx < 1 || wz < 1 || wx >= WORLD_SIZE - 1 || wz >= WORLD_SIZE - 1) continue;
-              this.setRaw(wx, poolY, wz, WATER);
               for (let y = poolY + 1; y < WORLD_HEIGHT; y++) {
-                if (this.getRaw(wx, y, wz) !== WATER) this.setRaw(wx, y, wz, AIR);
+                if (this.getRaw(wx, y, wz) !== WATER && this.getRaw(wx, y, wz) !== WATER_SOURCE) {
+                  this.setRaw(wx, y, wz, AIR);
+                }
               }
             }
           }

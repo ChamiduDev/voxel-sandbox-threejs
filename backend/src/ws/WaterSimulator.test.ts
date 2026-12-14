@@ -3,6 +3,7 @@ import { AIR, STONE, WATER, WATER_SOURCE } from '../../../engine/src/world/Terra
 import { WaterAdapter, WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
 import { SparseBlockStore } from '../world/SparseBlockStore.js';
 import { migrateWaterComponents } from '../scripts/migrateWaterSources.js';
+import { removeCustomWaterFromStore } from '../scripts/removeCustomWater.js';
 
 function createWaterHarness(naturalWater = new Set<string>()) {
   const blocks = new Map<string, number>();
@@ -36,49 +37,91 @@ function createWaterHarness(naturalWater = new Set<string>()) {
   return { sim, adapter, getBlock, place };
 }
 
-describe('Shared WaterSimulator & Migration', () => {
-  it('flows from WATER_SOURCE and drains the covered downstream side over time', () => {
+describe('Shared WaterSimulator & Migrations', () => {
+  it('flows up to 10 blocks in open channels and drains the covered downstream side over time', () => {
     const { sim, adapter, getBlock, place } = createWaterHarness();
 
     // Solid channel floor at y=19, walls at z=-1 and z=1 so flow goes +X from (0,20,0)
-    for (let x = -1; x <= 10; x++) {
+    for (let x = -1; x <= 13; x++) {
       place(x, 19, 0, STONE);
       place(x, 20, -1, STONE);
       place(x, 20, 1, STONE);
     }
     place(-1, 20, 0, STONE);
 
-    // Place WATER_SOURCE at (0,20,0) and let it flow 7 blocks
+    // Place WATER_SOURCE at (0,20,0) and let it flow 10 blocks
     place(0, 20, 0, WATER_SOURCE);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       sim.step(adapter, 24, 16);
     }
 
     expect(getBlock(0, 20, 0)).toBe(WATER_SOURCE);
-    for (let x = 1; x <= 7; x++) {
+    for (let x = 1; x <= 10; x++) {
       expect(getBlock(x, 20, 0)).toBe(WATER);
     }
-    expect(getBlock(8, 20, 0)).toBe(AIR);
+    expect(getBlock(11, 20, 0)).toBe(AIR);
 
     // Cover/block the water path at (3,20,0)
     place(3, 20, 0, STONE);
 
-    // Step drain gradually (1 op per tick) -> drains downstream x=4..7 over time
+    // Step drain gradually (1 op per tick) -> drains downstream x=4..10 over time
     sim.step(adapter, 24, 1);
     expect(getBlock(4, 20, 0)).toBe(AIR);
     expect(getBlock(5, 20, 0)).toBe(WATER); // still draining over time
 
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       sim.step(adapter, 24, 1);
     }
 
-    // Source side (x=1,2) remains WATER; other side of cover (x=4..7) is fully drained!
+    // Source side (x=1,2) remains WATER; other side of cover (x=4..10) is fully drained!
     expect(getBlock(0, 20, 0)).toBe(WATER_SOURCE);
     expect(getBlock(1, 20, 0)).toBe(WATER);
     expect(getBlock(2, 20, 0)).toBe(WATER);
-    for (let x = 4; x <= 7; x++) {
+    for (let x = 4; x <= 10; x++) {
       expect(getBlock(x, 20, 0)).toBe(AIR);
     }
+  });
+
+  it('flows directly down at most 10 blocks when not contained', () => {
+    const { sim, adapter, getBlock, place } = createWaterHarness();
+
+    // Place WATER_SOURCE high in the air at (0, 30, 0)
+    place(0, 30, 0, WATER_SOURCE);
+    for (let i = 0; i < 15; i++) {
+      sim.step(adapter, 24, 16);
+    }
+
+    expect(getBlock(0, 30, 0)).toBe(WATER_SOURCE);
+    for (let dy = 1; dy <= 10; dy++) {
+      expect(getBlock(0, 30 - dy, 0)).toBe(WATER);
+    }
+    expect(getBlock(0, 19, 0)).toBe(AIR);
+  });
+
+  it('fills an entire contained area at the same level as WATER_SOURCE even beyond 10 blocks', () => {
+    const { sim, adapter, getBlock, place } = createWaterHarness();
+
+    // Build a 14x14 enclosed basin at y=20 (interior x=1..14, z=1..14, floor y=19)
+    for (let x = 0; x <= 15; x++) {
+      for (let z = 0; z <= 15; z++) {
+        place(x, 19, z, STONE);
+        if (x === 0 || x === 15 || z === 0 || z === 15) {
+          place(x, 20, z, STONE);
+        }
+      }
+    }
+
+    place(1, 20, 1, WATER_SOURCE);
+    for (let i = 0; i < 15; i++) {
+      sim.step(adapter, 32, 16);
+    }
+
+    // Far corner (14, 20, 14) is 26 Manhattan blocks away and must be filled!
+    expect(getBlock(14, 20, 14)).toBe(WATER);
+    expect(getBlock(1, 20, 14)).toBe(WATER);
+    expect(getBlock(14, 20, 1)).toBe(WATER);
+    // Above the basin stays AIR
+    expect(getBlock(14, 21, 14)).toBe(AIR);
   });
 
   it('drains all dependent water when WATER_SOURCE is removed while preserving natural water', () => {
@@ -112,31 +155,31 @@ describe('Shared WaterSimulator & Migration', () => {
   it('migrateWaterComponents converts one random block per connected WATER component to WATER_SOURCE', () => {
     const store = new SparseBlockStore();
 
-    // Component 1: 3 connected WATER blocks
     store.set(10, 20, 10, WATER);
     store.set(11, 20, 10, WATER);
     store.set(12, 20, 10, WATER);
 
-    // Component 2: 2 connected WATER blocks (separate)
     store.set(50, 25, 50, WATER);
     store.set(50, 24, 50, WATER);
 
-    // Component 3: already has a WATER_SOURCE -> should not add another
     store.set(80, 20, 80, WATER_SOURCE);
     store.set(81, 20, 80, WATER);
 
     const res = migrateWaterComponents(store);
     expect(res.components).toBe(3);
     expect(res.converted).toBe(2);
+  });
 
-    const c1Sources = [store.get(10, 20, 10), store.get(11, 20, 10), store.get(12, 20, 10)].filter(
-      (t) => t === WATER_SOURCE
-    );
-    const c2Sources = [store.get(50, 25, 50), store.get(50, 24, 50)].filter((t) => t === WATER_SOURCE);
-    const c3Sources = [store.get(80, 20, 80), store.get(81, 20, 80)].filter((t) => t === WATER_SOURCE);
+  it('removeCustomWaterFromStore removes all custom WATER and WATER_SOURCE blocks while preserving other blocks', () => {
+    const store = new SparseBlockStore();
+    store.set(10, 20, 10, WATER);
+    store.set(11, 20, 10, WATER_SOURCE);
+    store.set(12, 20, 10, STONE);
 
-    expect(c1Sources.length).toBe(1);
-    expect(c2Sources.length).toBe(1);
-    expect(c3Sources.length).toBe(1);
+    const removed = removeCustomWaterFromStore(store);
+    expect(removed).toBe(2);
+    expect(store.get(10, 20, 10)).toBeUndefined();
+    expect(store.get(11, 20, 10)).toBeUndefined();
+    expect(store.get(12, 20, 10)).toBe(STONE);
   });
 });

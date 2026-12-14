@@ -157,7 +157,7 @@ export function getBiomeAt(seed, x, z) {
   if (ridge > 0.67) return 'mountains';
   if (ridge < 0.31 && temp > 0.45) return 'canyon';
   if (moisture < 0.34 && temp > 0.55) return 'desert';
-  if (moisture > 0.62 && ridge < 0.48) return 'lake';
+  if (moisture > 0.72 && ridge < 0.40) return 'lake';
   if (moisture > 0.50) return 'forest';
   return 'plains';
 }
@@ -222,7 +222,7 @@ function getPondWaterfallColumn(seed, wx, wz) {
   const CELL = 24;
   const cellX = Math.floor(wx / CELL);
   const cellZ = Math.floor(wz / CELL);
-  if (hash2(cellX, cellZ, 8102 + seed) >= 0.45) return null;
+  if (hash2(cellX, cellZ, 8102 + seed) >= 0.14) return null;
 
   const px = cellX * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8101 + seed) * 12);
   const pz = cellZ * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8104 + seed) * 12);
@@ -266,39 +266,45 @@ function getPondWaterfallColumn(seed, wx, wz) {
     }
   }
 
-  // 1. Upper highland pond
+  // 1. Upper highland pond (carved basin with a single WATER_SOURCE feed block at center)
   if (distSq <= pondR * pondR) {
     const floorY = distSq <= (pondR * 0.5) * (pondR * 0.5) ? pondY - 2 : pondY - 1;
-    return { waterTop: pondY, waterBottom: floorY + 1, carveTo: floorY };
+    const isCenterFeed = wx === px && wz === pz;
+    return {
+      waterTop: isCenterFeed ? pondY : -Infinity,
+      waterBottom: isCenterFeed ? pondY : Infinity,
+      feedSource: isCenterFeed,
+      carveTo: floorY
+    };
   }
 
   if (hasFall) {
-    // 2. Spillway channel from pond to waterfall edge
+    // 2. Spillway channel carved from pond to waterfall edge (no pre-filled water blocks)
     if (bestDirX !== 0) {
       const minX = Math.min(px, fallX);
       const maxX = Math.max(px, fallX);
       if (wz === pz && wx >= minX && wx < maxX) {
-        return { waterTop: pondY, waterBottom: pondY, carveTo: pondY - 1 };
+        return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: pondY - 1 };
       }
     } else {
       const minZ = Math.min(pz, fallZ);
       const maxZ = Math.max(pz, fallZ);
       if (wx === px && wz >= minZ && wz < maxZ) {
-        return { waterTop: pondY, waterBottom: pondY, carveTo: pondY - 1 };
+        return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: pondY - 1 };
       }
     }
 
-    // 3. Vertical waterfall column + plunge pool at base
+    // 3. Carve waterfall plunge pool at base (no pre-filled water blocks)
     if (wx === fallX && wz === fallZ) {
       const poolFloor = Math.max(MIN_Y + 4, fallDropH - 1);
-      return { waterTop: pondY, waterBottom: poolFloor + 1, carveTo: poolFloor };
+      return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: poolFloor };
     }
 
     const pDistSq = (wx - fallX) * (wx - fallX) + (wz - fallZ) * (wz - fallZ);
     if (pDistSq <= 4.5 && bestDist >= 2) {
       const poolY = Math.max(WATER_LEVEL, fallDropH);
       const poolFloor = poolY - 1;
-      return { waterTop: poolY, waterBottom: poolFloor + 1, carveTo: poolFloor };
+      return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: poolFloor };
     }
   }
 
@@ -340,7 +346,7 @@ export function generateCubicChunk(seed, cx, cy, cz) {
 
         let type = AIR;
         if (wf && wy >= wf.waterBottom && wy <= wf.waterTop) {
-          type = WATER;
+          type = wf.feedSource ? WATER_SOURCE : WATER;
         } else if (wy <= h) {
           if (biome === 'mountains') {
             if (wy >= 95 && wy === h) type = SNOW;
