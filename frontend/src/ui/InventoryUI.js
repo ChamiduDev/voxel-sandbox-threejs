@@ -15,9 +15,10 @@ const INVENTORY_CATEGORIES = [
   { id: 'all', label: 'All' },
   { id: 'tools', label: 'Tools' },
   { id: 'blocks', label: 'Blocks' },
-  { id: 'lighting', label: 'Light & Doors' },
+  { id: 'lighting', label: 'Light' },
+  { id: 'logic', label: 'Logic' },
   { id: 'food', label: 'Food' },
-  { id: 'materials', label: 'Materials' }
+  { id: 'materials', label: 'Items' }
 ];
 
 export class InventoryUI {
@@ -238,11 +239,6 @@ export class InventoryUI {
           cell.title = `${getItemName(entry.item, BLOCK_DEFS)} — Click to select/equip onto Hotbar`;
 
           cell.appendChild(this.createItemIcon(entry.item, 32));
-
-          const name = document.createElement('span');
-          name.className = 'storage-name';
-          name.textContent = getItemName(entry.item, BLOCK_DEFS);
-          cell.appendChild(name);
 
           if (!entry.infinite && !isTool(entry.item)) {
             const cnt = document.createElement('span');

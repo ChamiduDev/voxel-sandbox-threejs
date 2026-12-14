@@ -29,6 +29,28 @@ export const BIRCH_LEAVES = 21;
 export const AUTUMN_LEAVES = 22;
 export const SNOW = 27;
 export const TERRACOTTA = 28;
+export const CRAFTING_TABLE = 29;
+export const BED_PILLOW = 30;
+export const BED_BODY = 31;
+export const BRICKS = 32;
+export const STONE_BRICKS = 33;
+export const MOSSY_COBBLESTONE = 34;
+export const GRAVEL = 35;
+export const CLAY = 36;
+export const SANDSTONE = 37;
+export const OBSIDIAN = 38;
+export const GLOWSTONE = 39;
+export const BOOKSHELF = 40;
+export const FURNACE = 41;
+export const CHEST = 42;
+export const TNT = 43;
+export const REDSTONE_WIRE = 44;
+export const REDSTONE_WIRE_ON = 45;
+export const LEVER_OFF = 46;
+export const LEVER_ON = 47;
+export const REDSTONE_LAMP_OFF = 48;
+export const REDSTONE_LAMP_ON = 49;
+export const PROGRAMMABLE_BLOCK = 50;
 
 function hash2(x, y, seed) {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(seed | 0, 1442695040);
@@ -133,7 +155,7 @@ export function getBiomeAt(seed, x, z) {
   if (ridge > 0.67) return 'mountains';
   if (ridge < 0.31 && temp > 0.45) return 'canyon';
   if (moisture < 0.34 && temp > 0.55) return 'desert';
-  if (moisture > 0.69 && ridge < 0.46) return 'lake';
+  if (moisture > 0.62 && ridge < 0.48) return 'lake';
   if (moisture > 0.50) return 'forest';
   return 'plains';
 }
@@ -194,6 +216,93 @@ function isTreeRootAt(seed, x, z) {
   return hash2(x, z, 1234 + seed) < chance;
 }
 
+function getPondWaterfallColumn(seed, wx, wz) {
+  const CELL = 24;
+  const cellX = Math.floor(wx / CELL);
+  const cellZ = Math.floor(wz / CELL);
+  if (hash2(cellX, cellZ, 8102 + seed) >= 0.45) return null;
+
+  const px = cellX * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8101 + seed) * 12);
+  const pz = cellZ * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8104 + seed) * 12);
+  if (Math.abs(px - SPAWN_X) <= 8 && Math.abs(pz - SPAWN_Z) <= 8) return null;
+
+  const biome = getBiomeAt(seed, px, pz);
+  if (biome === 'desert') return null;
+
+  const hCenter = getTerrainHeight(seed, px, pz);
+  if (hCenter < WATER_LEVEL + 2) return null;
+
+  const pondY = hCenter - 1;
+  const pondR = 2.1 + hash2(cellX, cellZ, 8103 + seed) * 1.6;
+  const dx = wx - px;
+  const dz = wz - pz;
+  const distSq = dx * dx + dz * dz;
+
+  // Check if a cliff/slope drop exists nearby for a waterfall
+  let fallX = 0;
+  let fallZ = 0;
+  let fallDropH = pondY;
+  let hasFall = false;
+  let bestDirX = 0;
+  let bestDirZ = 0;
+  let bestDist = 0;
+
+  for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (let step = 2; step <= 5; step++) {
+      const tx = px + ox * step;
+      const tz = pz + oz * step;
+      const th = getTerrainHeight(seed, tx, tz);
+      if (th <= pondY - 3 && th < fallDropH) {
+        hasFall = true;
+        fallDropH = th;
+        fallX = tx;
+        fallZ = tz;
+        bestDirX = ox;
+        bestDirZ = oz;
+        bestDist = step;
+      }
+    }
+  }
+
+  // 1. Upper highland pond
+  if (distSq <= pondR * pondR) {
+    const floorY = distSq <= (pondR * 0.5) * (pondR * 0.5) ? pondY - 2 : pondY - 1;
+    return { waterTop: pondY, waterBottom: floorY + 1, carveTo: floorY };
+  }
+
+  if (hasFall) {
+    // 2. Spillway channel from pond to waterfall edge
+    if (bestDirX !== 0) {
+      const minX = Math.min(px, fallX);
+      const maxX = Math.max(px, fallX);
+      if (wz === pz && wx >= minX && wx < maxX) {
+        return { waterTop: pondY, waterBottom: pondY, carveTo: pondY - 1 };
+      }
+    } else {
+      const minZ = Math.min(pz, fallZ);
+      const maxZ = Math.max(pz, fallZ);
+      if (wx === px && wz >= minZ && wz < maxZ) {
+        return { waterTop: pondY, waterBottom: pondY, carveTo: pondY - 1 };
+      }
+    }
+
+    // 3. Vertical waterfall column + plunge pool at base
+    if (wx === fallX && wz === fallZ) {
+      const poolFloor = Math.max(MIN_Y + 4, fallDropH - 1);
+      return { waterTop: pondY, waterBottom: poolFloor + 1, carveTo: poolFloor };
+    }
+
+    const pDistSq = (wx - fallX) * (wx - fallX) + (wz - fallZ) * (wz - fallZ);
+    if (pDistSq <= 4.5 && bestDist >= 2) {
+      const poolY = Math.max(WATER_LEVEL, fallDropH);
+      const poolFloor = poolY - 1;
+      return { waterTop: poolY, waterBottom: poolFloor + 1, carveTo: poolFloor };
+    }
+  }
+
+  return null;
+}
+
 export function generateCubicChunk(seed, cx, cy, cz) {
   const s = seed | 0;
   const data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE);
@@ -218,7 +327,9 @@ export function generateCubicChunk(seed, cx, cy, cz) {
       const wx = baseX + lx;
       const wz = baseZ + lz;
       const biome = getBiomeAt(s, wx, wz);
-      const h = getTerrainHeight(s, wx, wz);
+      const rawH = getTerrainHeight(s, wx, wz);
+      const wf = getPondWaterfallColumn(s, wx, wz);
+      const h = wf ? Math.min(rawH, wf.carveTo) : rawH;
       const beach = h >= WATER_LEVEL - 2 && h <= WATER_LEVEL + 1 && biome !== 'canyon' && biome !== 'mountains';
 
       for (let ly = 0; ly < CHUNK_SIZE; ly++) {
@@ -226,7 +337,9 @@ export function generateCubicChunk(seed, cx, cy, cz) {
         if (wy < MIN_Y || wy >= MAX_Y) continue;
 
         let type = AIR;
-        if (wy <= h) {
+        if (wf && wy >= wf.waterBottom && wy <= wf.waterTop) {
+          type = WATER;
+        } else if (wy <= h) {
           if (biome === 'mountains') {
             if (wy >= 95 && wy === h) type = SNOW;
             else if (wy >= 85 && wy >= h - 2) type = SNOW;
@@ -234,11 +347,11 @@ export function generateCubicChunk(seed, cx, cy, cz) {
           } else if (biome === 'canyon') {
             type = wy >= h - 4 ? TERRACOTTA : STONE;
           } else if (biome === 'desert') {
-            type = wy >= h - 4 ? SAND : STONE;
+            type = wy === h ? SAND : wy >= h - 4 ? SANDSTONE : STONE;
           } else if (wy === h) {
-            type = beach ? SAND : GRASS;
+            type = beach ? (hash2(wx, wz, 404 + s) < 0.16 ? CLAY : SAND) : GRASS;
           } else if (wy >= h - 3) {
-            type = beach ? SAND : DIRT;
+            type = beach ? (hash2(wx, wz, 405 + s) < 0.24 ? GRAVEL : SAND) : DIRT;
           } else {
             type = STONE;
           }

@@ -1,7 +1,20 @@
 import { WebSocket } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 import { Quadtree } from '../../../engine/src/spatial/Quadtree.js';
-import { getSurfaceHeight } from '../../../engine/src/world/TerrainGenerator.js';
+import {
+  AIR,
+  WATER,
+  OBSIDIAN,
+  TNT,
+  LEVER_ON,
+  LEVER_OFF,
+  REDSTONE_WIRE,
+  REDSTONE_WIRE_ON,
+  REDSTONE_LAMP_OFF,
+  REDSTONE_LAMP_ON,
+  PROGRAMMABLE_BLOCK,
+  getSurfaceHeight,
+} from '../../../engine/src/world/TerrainGenerator.js';
 import { isDatabaseConnected, playersCol, PlayerSavedState, WorldDoc, worldsCol } from '../db/mongo.js';
 import {
   BedTelepadRecord,
@@ -48,6 +61,11 @@ export class MapRoom {
   private pendingBlockChanges: BlockChange[] = [];
   private pendingTorchChanges: TorchChange[] = [];
   private pendingDoorLockChanges: Array<{ x: number; y: number; z: number; locked: boolean; playerId: string }> = [];
+  private pendingExplosions: Array<{ x: number; y: number; z: number; radius: number }> = [];
+  private waterFlowQueue: Array<{ x: number; y: number; z: number; depth: number }> = [];
+  private waterFlowSeen = new Set<string>();
+  private primedTnt = new Map<string, { x: number; y: number; z: number; fuse: number; playerId: string }>();
+  private programmableBlocks = new Map<string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean }>();
 
   private seed = 1337;
   private blockStore = new SparseBlockStore();
@@ -741,6 +759,17 @@ export class MapRoom {
         } else {
           this.berryTimers.delete(key);
         }
+        if (blockType === WATER) {
+          this.enqueueWaterFlow(x, y, z, 0);
+        } else if (blockType === AIR) {
+          this.programmableBlocks.delete(key);
+          this.primedTnt.delete(key);
+          for (const [nx, ny, nz] of [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1], [x, y + 1, z]]) {
+            if (this.getBlockAt(nx, ny, nz) === WATER) {
+              this.enqueueWaterFlow(nx, ny, nz, 0);
+            }
+          }
+        }
         this.dirty = true;
         this.pendingBlockChanges.push({
           x,
@@ -919,7 +948,128 @@ export class MapRoom {
       targetConn.player.y = ty;
       targetConn.player.z = tz;
       this.sendJson(targetConn.ws, { type: 'teleport', x: tx, y: ty, z: tz });
+    } else if (msg.type === 'tnt_ignite') {
+      const x = Number(msg.x);
+      const y = Number(msg.y);
+      const z = Number(msg.z);
+      if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z)) {
+        const key = `${x},${y},${z}`;
+        if (!this.primedTnt.has(key) && this.getBlockAt(x, y, z) === TNT) {
+          this.primedTnt.set(key, { x, y, z, fuse: 2.5, playerId });
+        }
+      }
+    } else if (msg.type === 'programmable_update') {
+      const x = Number(msg.x);
+      const y = Number(msg.y);
+      const z = Number(msg.z);
+      if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z)) {
+        const key = `${x},${y},${z}`;
+        this.programmableBlocks.set(key, {
+          x,
+          y,
+          z,
+          mode: typeof msg.mode === 'string' ? msg.mode : 'clock',
+          intervalMs: Math.max(250, Math.min(30000, Number(msg.intervalMs) || 1000)),
+          gateType: typeof msg.gateType === 'string' ? msg.gateType : 'OR',
+          actionType: typeof msg.actionType === 'string' ? msg.actionType : 'redstone',
+          timerAccum: 0,
+          outputOn: Boolean(msg.outputOn),
+        });
+      }
     }
+  }
+
+  private getBlockAt(x: number, y: number, z: number): number {
+    if (this.terrain && typeof this.terrain.getBlock === 'function') {
+      return this.terrain.getBlock(x, y, z);
+    }
+    return this.blockStore.get(x, y, z) ?? AIR;
+  }
+
+  private enqueueWaterFlow(x: number, y: number, z: number, depth = 0): void {
+    if (y < MIN_Y || y >= MAX_Y) return;
+    const key = `${x},${y},${z}`;
+    if (this.waterFlowSeen.has(key)) return;
+    this.waterFlowSeen.add(key);
+    this.waterFlowQueue.push({ x, y, z, depth });
+  }
+
+  private stepWaterFlow(maxOps = 24): void {
+    let ops = 0;
+    while (this.waterFlowQueue.length > 0 && ops < maxOps) {
+      const cell = this.waterFlowQueue.shift()!;
+      this.waterFlowSeen.delete(`${cell.x},${cell.y},${cell.z}`);
+      if (this.getBlockAt(cell.x, cell.y, cell.z) !== WATER) continue;
+      ops++;
+
+      if (cell.y > MIN_Y + 1 && this.getBlockAt(cell.x, cell.y - 1, cell.z) === AIR) {
+        this.blockStore.set(cell.x, cell.y - 1, cell.z, WATER);
+        this.dirty = true;
+        this.pendingBlockChanges.push({
+          x: cell.x,
+          y: cell.y - 1,
+          z: cell.z,
+          type: WATER,
+          playerId: 'system',
+          timestamp: Date.now(),
+        });
+        this.enqueueWaterFlow(cell.x, cell.y - 1, cell.z, 0);
+        continue;
+      }
+
+      if (cell.depth < 7) {
+        for (const [nx, ny, nz] of [
+          [cell.x + 1, cell.y, cell.z],
+          [cell.x - 1, cell.y, cell.z],
+          [cell.x, cell.y, cell.z + 1],
+          [cell.x, cell.y, cell.z - 1],
+        ]) {
+          if (this.getBlockAt(nx, ny, nz) === AIR) {
+            this.blockStore.set(nx, ny, nz, WATER);
+            this.dirty = true;
+            this.pendingBlockChanges.push({
+              x: nx,
+              y: ny,
+              z: nz,
+              type: WATER,
+              playerId: 'system',
+              timestamp: Date.now(),
+            });
+            this.enqueueWaterFlow(nx, ny, nz, cell.depth + 1);
+          }
+        }
+      }
+    }
+  }
+
+  private explodeAt(cx: number, cy: number, cz: number, radius = 3.5, playerId = 'system'): void {
+    const rCeil = Math.ceil(radius);
+    const rSq = radius * radius;
+    const now = Date.now();
+    for (let dx = -rCeil; dx <= rCeil; dx++) {
+      for (let dy = -rCeil; dy <= rCeil; dy++) {
+        for (let dz = -rCeil; dz <= rCeil; dz++) {
+          if (dx * dx + dy * dy + dz * dz > rSq) continue;
+          const bx = cx + dx;
+          const by = cy + dy;
+          const bz = cz + dz;
+          if (by <= MIN_Y || by >= MAX_Y) continue;
+          const b = this.getBlockAt(bx, by, bz);
+          if (b === AIR || b === OBSIDIAN) continue;
+          if (b === TNT && !(dx === 0 && dy === 0 && dz === 0)) {
+            const k = `${bx},${by},${bz}`;
+            if (!this.primedTnt.has(k)) {
+              this.primedTnt.set(k, { x: bx, y: by, z: bz, fuse: 0.35, playerId });
+            }
+            continue;
+          }
+          this.blockStore.set(bx, by, bz, AIR);
+          this.dirty = true;
+          this.pendingBlockChanges.push({ x: bx, y: by, z: bz, type: AIR, playerId, timestamp: now });
+        }
+      }
+    }
+    this.pendingExplosions.push({ x: cx, y: cy, z: cz, radius });
   }
 
   private broadcastTick(): void {
@@ -964,6 +1114,19 @@ export class MapRoom {
 
     // Active players present: simulate entities only within 0.5 KM (500 blocks) of each player
     this.simulateEntities(dt);
+
+    if (this.tickCount % 3 === 0 && this.waterFlowQueue.length > 0) {
+      this.stepWaterFlow(24);
+    }
+    if (this.primedTnt.size > 0) {
+      for (const [key, tnt] of this.primedTnt.entries()) {
+        tnt.fuse -= dt;
+        if (tnt.fuse <= 0) {
+          this.primedTnt.delete(key);
+          this.explodeAt(tnt.x, tnt.y, tnt.z, 3.5, tnt.playerId);
+        }
+      }
+    }
 
     const allPlayers: LivePlayerState[] = [];
     let sumX = 0;
@@ -1141,12 +1304,14 @@ export class MapRoom {
         blockChanges,
         torchChanges: nearbyTorches,
         doorLockChanges: nearbyDoorLocks,
+        explosions: this.pendingExplosions,
       });
     }
 
     this.pendingBlockChanges.length = 0;
     this.pendingTorchChanges.length = 0;
     this.pendingDoorLockChanges.length = 0;
+    this.pendingExplosions.length = 0;
     this.removedDropIds.length = 0;
   }
 

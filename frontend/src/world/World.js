@@ -47,6 +47,25 @@ export const TERRACOTTA = 28;
 export const CRAFTING_TABLE = 29;
 export const BED_PILLOW = 30;
 export const BED_BODY = 31;
+export const BRICKS = 32;
+export const STONE_BRICKS = 33;
+export const MOSSY_COBBLESTONE = 34;
+export const GRAVEL = 35;
+export const CLAY = 36;
+export const SANDSTONE = 37;
+export const OBSIDIAN = 38;
+export const GLOWSTONE = 39;
+export const BOOKSHELF = 40;
+export const FURNACE = 41;
+export const CHEST = 42;
+export const TNT = 43;
+export const REDSTONE_WIRE = 44;
+export const REDSTONE_WIRE_ON = 45;
+export const LEVER_OFF = 46;
+export const LEVER_ON = 47;
+export const REDSTONE_LAMP_OFF = 48;
+export const REDSTONE_LAMP_ON = 49;
+export const PROGRAMMABLE_BLOCK = 50;
 
 export function isDoorBlock(type) {
   return type === DOOR_BOTTOM || type === DOOR_TOP || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN;
@@ -58,6 +77,23 @@ export function isBedBlock(type) {
 
 export function isCraftingTableBlock(type) {
   return type === CRAFTING_TABLE;
+}
+
+export function isRedstonePowerSource(type) {
+  return type === LEVER_ON || type === REDSTONE_WIRE_ON;
+}
+
+export function isRedstoneConductive(type) {
+  return (
+    type === REDSTONE_WIRE ||
+    type === REDSTONE_WIRE_ON ||
+    type === LEVER_OFF ||
+    type === LEVER_ON ||
+    type === REDSTONE_LAMP_OFF ||
+    type === REDSTONE_LAMP_ON ||
+    type === PROGRAMMABLE_BLOCK ||
+    type === TNT
+  );
 }
 
 export const BLOCK_DEFS = {
@@ -91,7 +127,26 @@ export const BLOCK_DEFS = {
   [TERRACOTTA]:       { name: 'Canyon Rock',      top: 'terracotta',       side: 'terracotta',       bottom: 'terracotta',       hardness: 1.40, solid: true,  opaque: true,  color: 0xb66040 },
   [CRAFTING_TABLE]:   { name: 'Crafting Table',   top: 'crafting_table_top', side: 'crafting_table_side', bottom: 'planks',      hardness: 1.00, solid: true,  opaque: true,  color: 0x9e7144 },
   [BED_PILLOW]:       { name: 'Bed Telepad',      top: 'bed_top_pillow',   side: 'bed_side',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: true,  color: 0xe8eef7 },
-  [BED_BODY]:         { name: 'Bed Telepad',      top: 'bed_top_blanket',  side: 'bed_side',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: true,  color: 0xb83440 }
+  [BED_BODY]:         { name: 'Bed Telepad',      top: 'bed_top_blanket',  side: 'bed_side',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: true,  color: 0xb83440 },
+  [BRICKS]:           { name: 'Bricks',           top: 'bricks',           side: 'bricks',           bottom: 'bricks',           hardness: 1.80, solid: true,  opaque: true,  color: 0x9e4c3a },
+  [STONE_BRICKS]:     { name: 'Stone Bricks',     top: 'stone_bricks',     side: 'stone_bricks',     bottom: 'stone_bricks',     hardness: 1.70, solid: true,  opaque: true,  color: 0x808286 },
+  [MOSSY_COBBLESTONE]:{ name: 'Mossy Cobble',     top: 'mossy_cobble',     side: 'mossy_cobble',     bottom: 'mossy_cobble',     hardness: 1.60, solid: true,  opaque: true,  color: 0x5c7a56 },
+  [GRAVEL]:           { name: 'Gravel',           top: 'gravel',           side: 'gravel',           bottom: 'gravel',           hardness: 0.55, solid: true,  opaque: true,  color: 0x827e7a },
+  [CLAY]:             { name: 'Clay',             top: 'clay',             side: 'clay',             bottom: 'clay',             hardness: 0.55, solid: true,  opaque: true,  color: 0x9ea6b4 },
+  [SANDSTONE]:        { name: 'Sandstone',        top: 'sandstone',        side: 'sandstone',        bottom: 'sandstone',        hardness: 1.10, solid: true,  opaque: true,  color: 0xdac692 },
+  [OBSIDIAN]:         { name: 'Obsidian',         top: 'obsidian',         side: 'obsidian',         bottom: 'obsidian',         hardness: 5.50, solid: true,  opaque: true,  color: 0x1b142a },
+  [GLOWSTONE]:        { name: 'Glowstone',        top: 'glowstone',        side: 'glowstone',        bottom: 'glowstone',        hardness: 0.65, solid: true,  opaque: true,  color: 0xe6be5a },
+  [BOOKSHELF]:        { name: 'Bookshelf',        top: 'planks',           side: 'bookshelf',        bottom: 'planks',           hardness: 1.00, solid: true,  opaque: true,  color: 0xa28052 },
+  [FURNACE]:          { name: 'Furnace',          top: 'furnace_side',     side: 'furnace_front',    bottom: 'furnace_side',     hardness: 1.80, solid: true,  opaque: true,  color: 0x7c7e82 },
+  [CHEST]:            { name: 'Chest',            top: 'chest_side',       side: 'chest_front',      bottom: 'chest_side',       hardness: 1.20, solid: true,  opaque: true,  color: 0x9c6c36 },
+  [TNT]:              { name: 'TNT',              top: 'tnt_top',          side: 'tnt_side',         bottom: 'tnt_top',          hardness: 0.35, solid: true,  opaque: true,  color: 0xc42a22 },
+  [REDSTONE_WIRE]:    { name: 'Redstone Wire',    top: 'redstone_wire_off',side: 'redstone_wire_off',bottom: 'redstone_wire_off',hardness: 0.25, solid: true,  opaque: true,  color: 0x701212 },
+  [REDSTONE_WIRE_ON]: { name: 'Redstone Wire (On)',top:'redstone_wire_on', side: 'redstone_wire_on', bottom: 'redstone_wire_on', hardness: 0.25, solid: true,  opaque: true,  color: 0xfa3024 },
+  [LEVER_OFF]:        { name: 'Lever Switch',     top: 'lever_off',        side: 'lever_off',        bottom: 'cobblestone',      hardness: 0.45, solid: true,  opaque: true,  color: 0x727478 },
+  [LEVER_ON]:         { name: 'Lever Switch (On)',top: 'lever_on',         side: 'lever_on',         bottom: 'cobblestone',      hardness: 0.45, solid: true,  opaque: true,  color: 0xee3e2a },
+  [REDSTONE_LAMP_OFF]:{ name: 'Redstone Lamp',    top: 'redstone_lamp_off',side: 'redstone_lamp_off',bottom: 'redstone_lamp_off',hardness: 0.65, solid: true,  opaque: true,  color: 0x805c36 },
+  [REDSTONE_LAMP_ON]: { name: 'Redstone Lamp (On)',top:'redstone_lamp_on', side: 'redstone_lamp_on', bottom: 'redstone_lamp_on', hardness: 0.65, solid: true,  opaque: true,  color: 0xffe080 },
+  [PROGRAMMABLE_BLOCK]:{name: 'Programmable Gate',top: 'programmable_block',side:'programmable_block',bottom:'programmable_block',hardness:1.20,solid:true, opaque: true,  color: 0x38daf5 }
 };
 
 /* ------------------------------------------------------------------ */
@@ -212,6 +267,12 @@ export class World {
     this.beds = new Map();
     this.bedCellToId = new Map();
     this.craftingTableLinks = new Map();
+    this.waterFlowQueue = [];
+    this.waterFlowSeen = new Set();
+    this.waterTickAccum = 0;
+    this.primedTnt = new Map();
+    this.programmableConfigs = new Map();
+    this.onExplosion = null;
     this.treePositions = [];
     this.seed = 0;
 
@@ -447,48 +508,186 @@ export class World {
     if (lz === 0) this.markDirty(cx, cz - 1);
     if (lz === 15) this.markDirty(cx, cz + 1);
 
-    // If a block was mined adjacent to or below water, flood water into the empty space at the same level
-    if (type === AIR && recordMod && y <= WATER_LEVEL) {
-      const hasWaterNeighbor =
-        this.getBlock(x + 1, y, z) === WATER ||
-        this.getBlock(x - 1, y, z) === WATER ||
-        this.getBlock(x, y, z + 1) === WATER ||
-        this.getBlock(x, y, z - 1) === WATER ||
-        this.getBlock(x, y + 1, z) === WATER;
-      if (hasWaterNeighbor) {
-        this.fillWaterFrom(x, y, z);
+    // Trigger downhill water flow simulation in singleplayer
+    if (recordMod && !this.streamingMode) {
+      if (type === WATER) {
+        this.enqueueWaterFlow(x, y, z, 0);
+      } else if (type === AIR) {
+        const check = [
+          [x + 1, y, z],
+          [x - 1, y, z],
+          [x, y, z + 1],
+          [x, y, z - 1],
+          [x, y + 1, z]
+        ];
+        for (const [nx, ny, nz] of check) {
+          if (this.getBlock(nx, ny, nz) === WATER) {
+            this.enqueueWaterFlow(nx, ny, nz, 0);
+          }
+        }
       }
     }
     return true;
   }
 
-  fillWaterFrom(startX, startY, startZ, maxBlocks = 128) {
-    const queue = [[startX, startY, startZ]];
-    const visited = new Set([`${startX},${startY},${startZ}`]);
-    let filled = 0;
+  enqueueWaterFlow(x, y, z, depth = 0) {
+    if (y < 0 || y >= WORLD_HEIGHT) return;
+    const key = `${x},${y},${z}`;
+    if (this.waterFlowSeen.has(key)) return;
+    this.waterFlowSeen.add(key);
+    this.waterFlowQueue.push({ x, y, z, depth });
+  }
 
-    while (queue.length > 0 && filled < maxBlocks) {
-      const [wx, wy, wz] = queue.shift();
-      if (wy < 0 || wy > WATER_LEVEL) continue;
-      if (this.getBlock(wx, wy, wz) !== AIR) continue;
+  stepWaterFlow(maxOps = 32) {
+    let ops = 0;
+    while (this.waterFlowQueue.length > 0 && ops < maxOps) {
+      const cell = this.waterFlowQueue.shift();
+      this.waterFlowSeen.delete(`${cell.x},${cell.y},${cell.z}`);
+      if (this.getBlock(cell.x, cell.y, cell.z) !== WATER) continue;
+      ops++;
 
-      this.setBlock(wx, wy, wz, WATER, true);
-      filled++;
+      // 1. Flow straight downhill first (resets horizontal spread budget)
+      if (cell.y > 0 && this.getBlock(cell.x, cell.y - 1, cell.z) === AIR) {
+        this.setBlock(cell.x, cell.y - 1, cell.z, WATER, true);
+        this.enqueueWaterFlow(cell.x, cell.y - 1, cell.z, 0);
+        continue;
+      }
 
-      const neighbors = [
-        [wx + 1, wy, wz],
-        [wx - 1, wy, wz],
-        [wx, wy, wz + 1],
-        [wx, wy, wz - 1],
-        [wx, wy - 1, wz],
+      // 2. Spread horizontally up to 7 blocks from source or waterfall drop
+      if (cell.depth < 7) {
+        const dirs = [
+          [cell.x + 1, cell.y, cell.z],
+          [cell.x - 1, cell.y, cell.z],
+          [cell.x, cell.y, cell.z + 1],
+          [cell.x, cell.y, cell.z - 1]
+        ];
+        for (const [nx, ny, nz] of dirs) {
+          if (this.getBlock(nx, ny, nz) === AIR) {
+            this.setBlock(nx, ny, nz, WATER, true);
+            this.enqueueWaterFlow(nx, ny, nz, cell.depth + 1);
+          }
+        }
+      }
+    }
+  }
+
+  fillWaterFrom(startX, startY, startZ) {
+    this.enqueueWaterFlow(startX, startY, startZ, 0);
+  }
+
+  igniteTNT(x, y, z, fuse = 2.5) {
+    const key = `${x},${y},${z}`;
+    if (this.primedTnt.has(key)) return false;
+    if (this.getBlock(x, y, z) !== TNT) return false;
+    this.primedTnt.set(key, { x, y, z, fuse });
+    return true;
+  }
+
+  explodeAt(cx, cy, cz, radius = 3.5) {
+    const rCeil = Math.ceil(radius);
+    const rSq = radius * radius;
+    const minY = this.streamingMode ? MIN_Y + 1 : 1;
+    const maxY = this.streamingMode ? MAX_Y - 1 : WORLD_HEIGHT - 1;
+    for (let dx = -rCeil; dx <= rCeil; dx++) {
+      for (let dy = -rCeil; dy <= rCeil; dy++) {
+        for (let dz = -rCeil; dz <= rCeil; dz++) {
+          if (dx * dx + dy * dy + dz * dz > rSq) continue;
+          const bx = cx + dx;
+          const by = cy + dy;
+          const bz = cz + dz;
+          if (by < minY || by > maxY) continue;
+          const b = this.getBlock(bx, by, bz);
+          if (b === AIR || b === OBSIDIAN) continue;
+          if (b === TNT && !(dx === 0 && dy === 0 && dz === 0)) {
+            this.igniteTNT(bx, by, bz, 0.35);
+            continue;
+          }
+          this.setBlock(bx, by, bz, AIR, true);
+        }
+      }
+    }
+    if (this.onExplosion) this.onExplosion(cx, cy, cz, radius);
+  }
+
+  updateRedstoneNetwork(startX, startY, startZ) {
+    // Find all power sources within 18 blocks of (startX, startY, startZ)
+    const minY = this.streamingMode ? MIN_Y : 0;
+    const maxY = this.streamingMode ? MAX_Y - 1 : WORLD_HEIGHT - 1;
+    const sources = [];
+    const scanned = new Set();
+    const scanQ = [[startX, startY, startZ]];
+    scanned.add(`${startX},${startY},${startZ}`);
+    while (scanQ.length > 0 && scanned.size < 512) {
+      const [cx, cy, cz] = scanQ.shift();
+      const b = this.getBlock(cx, cy, cz);
+      const key = `${cx},${cy},${cz}`;
+      const prog = this.programmableConfigs.get(key);
+      if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
+        sources.push([cx, cy, cz, 15]);
+      }
+      const nbs = [
+        [cx + 1, cy, cz], [cx - 1, cy, cz],
+        [cx, cy + 1, cz], [cx, cy - 1, cz],
+        [cx, cy, cz + 1], [cx, cy, cz - 1]
       ];
-      for (const [nx, ny, nz] of neighbors) {
-        if (ny < 0 || ny > WATER_LEVEL) continue;
-        const k = `${nx},${ny},${nz}`;
-        if (visited.has(k)) continue;
-        visited.add(k);
-        if (this.getBlock(nx, ny, nz) === AIR) {
-          queue.push([nx, ny, nz]);
+      for (const [nx, ny, nz] of nbs) {
+        if (ny < minY || ny > maxY) continue;
+        const nk = `${nx},${ny},${nz}`;
+        if (scanned.has(nk)) continue;
+        const nb = this.getBlock(nx, ny, nz);
+        if (isRedstoneConductive(nb)) {
+          scanned.add(nk);
+          scanQ.push([nx, ny, nz]);
+        }
+      }
+    }
+
+    const powerMap = new Map();
+    const bfsQ = [];
+    for (const [sx, sy, sz, p] of sources) {
+      powerMap.set(`${sx},${sy},${sz}`, p);
+      bfsQ.push([sx, sy, sz, p]);
+    }
+    while (bfsQ.length > 0) {
+      const [cx, cy, cz, p] = bfsQ.shift();
+      if (p <= 1) continue;
+      const nbs = [
+        [cx + 1, cy, cz], [cx - 1, cy, cz],
+        [cx, cy + 1, cz], [cx, cy - 1, cz],
+        [cx, cy, cz + 1], [cx, cy, cz - 1]
+      ];
+      for (const [nx, ny, nz] of nbs) {
+        if (ny < minY || ny > maxY) continue;
+        const nk = `${nx},${ny},${nz}`;
+        const nb = this.getBlock(nx, ny, nz);
+        if (!isRedstoneConductive(nb)) continue;
+        const nextP = p - 1;
+        if ((powerMap.get(nk) || 0) < nextP) {
+          powerMap.set(nk, nextP);
+          if (nb === REDSTONE_WIRE || nb === REDSTONE_WIRE_ON || nb === LEVER_ON || nb === LEVER_OFF) {
+            bfsQ.push([nx, ny, nz, nextP]);
+          }
+        }
+      }
+    }
+
+    for (const key of scanned) {
+      const [bx, by, bz] = key.split(',').map(Number);
+      const b = this.getBlock(bx, by, bz);
+      const powered = (powerMap.get(key) || 0) > 0;
+      if (b === REDSTONE_WIRE && powered) this.setBlock(bx, by, bz, REDSTONE_WIRE_ON, true);
+      else if (b === REDSTONE_WIRE_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_WIRE, true);
+      else if (b === REDSTONE_LAMP_OFF && powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_ON, true);
+      else if (b === REDSTONE_LAMP_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_OFF, true);
+      else if (b === TNT && powered) this.igniteTNT(bx, by, bz, 2.5);
+      else if (b === PROGRAMMABLE_BLOCK) {
+        const cfg = this.programmableConfigs.get(key);
+        if (cfg && cfg.mode === 'gate') {
+          const nextOut = cfg.gateType === 'NOT' ? !powered : powered;
+          if (cfg.outputOn !== nextOut) {
+            cfg.outputOn = nextOut;
+            setTimeout(() => this.updateRedstoneNetwork(bx, by, bz), 50);
+          }
         }
       }
     }
@@ -759,6 +958,79 @@ export class World {
 
         for (let y = h + 1; y <= WATER_LEVEL; y++) {
           this.setRaw(x, y, z, WATER);
+        }
+      }
+    }
+
+    /* ---------- Deterministic Highland Ponds & Waterfalls ---------- */
+    const WF_CELL = 16;
+    for (let cz = 0; cz < WORLD_SIZE; cz += WF_CELL) {
+      for (let cx = 0; cx < WORLD_SIZE; cx += WF_CELL) {
+        if (hash2(cx, cz, 8102 + s) >= 0.65) continue;
+        const px = cx + 4 + Math.floor(hash2(cx, cz, 8101 + s) * 8);
+        const pz = cz + 4 + Math.floor(hash2(cx, cz, 8104 + s) * 8);
+        if (px < 3 || pz < 3 || px >= WORLD_SIZE - 3 || pz >= WORLD_SIZE - 3) continue;
+        const hCenter = heights[pz * WORLD_SIZE + px];
+        if (hCenter < WATER_LEVEL + 2) continue;
+
+        const pondY = hCenter - 1;
+        const pondR = 2.1 + hash2(cx, cz, 8103 + s) * 1.4;
+        const rCeil = Math.ceil(pondR);
+        for (let dz = -rCeil; dz <= rCeil; dz++) {
+          for (let dx = -rCeil; dx <= rCeil; dx++) {
+            if (dx * dx + dz * dz > pondR * pondR) continue;
+            const wx = px + dx;
+            const wz = pz + dz;
+            if (wx < 1 || wz < 1 || wx >= WORLD_SIZE - 1 || wz >= WORLD_SIZE - 1) continue;
+            const floorY = dx * dx + dz * dz <= (pondR * 0.5) * (pondR * 0.5) ? pondY - 2 : pondY - 1;
+            for (let y = floorY + 1; y <= WORLD_HEIGHT - 1; y++) {
+              this.setRaw(wx, y, wz, y <= pondY ? WATER : AIR);
+            }
+          }
+        }
+
+        let fallX = 0, fallZ = 0, fallDropH = pondY, hasFall = false, dirX = 0, dirZ = 0;
+        for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          for (let step = 2; step <= 5; step++) {
+            const tx = px + ox * step;
+            const tz = pz + oz * step;
+            if (tx < 2 || tz < 2 || tx >= WORLD_SIZE - 2 || tz >= WORLD_SIZE - 2) continue;
+            const th = heights[tz * WORLD_SIZE + tx];
+            if (th <= pondY - 3 && th < fallDropH) {
+              hasFall = true;
+              fallDropH = th;
+              fallX = tx;
+              fallZ = tz;
+              dirX = ox;
+              dirZ = oz;
+            }
+          }
+        }
+
+        if (hasFall) {
+          let sx = px, sz = pz;
+          while (sx !== fallX || sz !== fallZ) {
+            this.setRaw(sx, pondY, sz, WATER);
+            for (let y = pondY + 1; y < WORLD_HEIGHT; y++) this.setRaw(sx, y, sz, AIR);
+            sx += dirX;
+            sz += dirZ;
+          }
+          for (let y = fallDropH; y <= pondY; y++) {
+            this.setRaw(fallX, y, fallZ, WATER);
+          }
+          const poolY = Math.max(WATER_LEVEL, fallDropH);
+          for (let dz = -2; dz <= 2; dz++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              if (dx * dx + dz * dz > 4.5) continue;
+              const wx = fallX + dx;
+              const wz = fallZ + dz;
+              if (wx < 1 || wz < 1 || wx >= WORLD_SIZE - 1 || wz >= WORLD_SIZE - 1) continue;
+              this.setRaw(wx, poolY, wz, WATER);
+              for (let y = poolY + 1; y < WORLD_HEIGHT; y++) {
+                if (this.getRaw(wx, y, wz) !== WATER) this.setRaw(wx, y, wz, AIR);
+              }
+            }
+          }
         }
       }
     }
@@ -1151,9 +1423,58 @@ export class World {
     this.stylizedWater.triggerRipple(x, z);
   }
 
+  updateLOD(playerX, playerZ) {
+    this.grassBlades.uniforms.uPlayerPos.value.set(playerX, 0, playerZ);
+    const maxDistSq = 44 * 44;
+    const iter = this.streamingMode ? this.streamingChunks.values() : this.chunks;
+    for (const chunk of iter) {
+      const grassMesh = chunk.meshes.get('grass_blades');
+      if (!grassMesh) continue;
+      const cx = chunk.cx * CHUNK_SIZE + CHUNK_SIZE * 0.5;
+      const cz = chunk.cz * CHUNK_SIZE + CHUNK_SIZE * 0.5;
+      const dx = cx - playerX;
+      const dz = cz - playerZ;
+      grassMesh.visible = dx * dx + dz * dz <= maxDistSq;
+    }
+  }
+
   update(dt = 0) {
     this.grassBlades.update(dt);
     this.stylizedWater.update(dt);
+    if (dt > 0 && !this.streamingMode && this.waterFlowQueue.length > 0) {
+      this.waterTickAccum += dt;
+      if (this.waterTickAccum >= 0.14) {
+        this.waterTickAccum = 0;
+        this.stepWaterFlow(32);
+      }
+    }
+    if (dt > 0 && this.primedTnt.size > 0) {
+      for (const [key, tnt] of this.primedTnt) {
+        tnt.fuse -= dt;
+        if (tnt.fuse <= 0) {
+          this.primedTnt.delete(key);
+          if (!this.streamingMode) {
+            this.explodeAt(tnt.x, tnt.y, tnt.z, 3.5);
+          }
+        }
+      }
+    }
+    if (dt > 0 && !this.streamingMode && this.programmableConfigs.size > 0) {
+      for (const [key, cfg] of this.programmableConfigs) {
+        if (cfg.mode !== 'clock') continue;
+        cfg.timerAccum = (cfg.timerAccum || 0) + dt * 1000;
+        if (cfg.timerAccum >= (cfg.intervalMs || 1000)) {
+          cfg.timerAccum = 0;
+          cfg.outputOn = !cfg.outputOn;
+          const [bx, by, bz] = key.split(',').map(Number);
+          if (this.getBlock(bx, by, bz) === PROGRAMMABLE_BLOCK) {
+            this.updateRedstoneNetwork(bx, by, bz);
+          } else {
+            this.programmableConfigs.delete(key);
+          }
+        }
+      }
+    }
     // Regrow harvested berry bushes after their timer finishes
     if (dt > 0 && this.berryTimers.size > 0) {
       for (const [key, remaining] of this.berryTimers) {

@@ -29,6 +29,28 @@ export const BIRCH_LEAVES: number;
 export const AUTUMN_LEAVES: number;
 export const SNOW: number;
 export const TERRACOTTA: number;
+export const CRAFTING_TABLE: number;
+export const BED_PILLOW: number;
+export const BED_BODY: number;
+export const BRICKS: number;
+export const STONE_BRICKS: number;
+export const MOSSY_COBBLESTONE: number;
+export const GRAVEL: number;
+export const CLAY: number;
+export const SANDSTONE: number;
+export const OBSIDIAN: number;
+export const GLOWSTONE: number;
+export const BOOKSHELF: number;
+export const FURNACE: number;
+export const CHEST: number;
+export const TNT: number;
+export const REDSTONE_WIRE: number;
+export const REDSTONE_WIRE_ON: number;
+export const LEVER_OFF: number;
+export const LEVER_ON: number;
+export const REDSTONE_LAMP_OFF: number;
+export const REDSTONE_LAMP_ON: number;
+export const PROGRAMMABLE_BLOCK: number;
 
 export type BiomeType = 'plains' | 'forest' | 'mountains' | 'canyon' | 'desert' | 'lake';
 

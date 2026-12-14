@@ -1,4 +1,28 @@
-import { WOOD, COAL_ORE, PLANKS, COBBLESTONE, WOOL } from '../world/World.js';
+import {
+  WOOD,
+  COAL_ORE,
+  IRON_ORE,
+  GOLD_ORE,
+  PLANKS,
+  COBBLESTONE,
+  STONE,
+  SAND,
+  CLAY,
+  WOOL,
+  BRICKS,
+  STONE_BRICKS,
+  SANDSTONE,
+  GLASS,
+  GLOWSTONE,
+  BOOKSHELF,
+  FURNACE,
+  CHEST,
+  TNT,
+  REDSTONE_WIRE,
+  LEVER_OFF,
+  REDSTONE_LAMP_OFF,
+  PROGRAMMABLE_BLOCK
+} from '../world/World.js';
 
 export const TOOL_PICKAXE = 'tool_pickaxe';
 export const TOOL_HOE = 'tool_hoe';
@@ -139,6 +163,150 @@ export const CRAFTING_RECIPES = [
     note: 'Upgrades Hoe — faster soil digging & tilling (Crafting Table)'
   },
   {
+    id: 'craft_bricks',
+    title: 'Bricks',
+    category: 'building',
+    ingredients: [
+      { item: CLAY, count: 2 },
+      { item: COAL_ORE, count: 1 }
+    ],
+    output: { item: BRICKS, count: 4 },
+    note: 'Classic fired clay bricks'
+  },
+  {
+    id: 'craft_stone_bricks',
+    title: 'Stone Bricks',
+    category: 'building',
+    requiresTable: true,
+    ingredients: [
+      { item: STONE, count: 4 }
+    ],
+    output: { item: STONE_BRICKS, count: 4 },
+    note: 'Carved decorative stone blocks'
+  },
+  {
+    id: 'craft_sandstone',
+    title: 'Sandstone',
+    category: 'building',
+    ingredients: [
+      { item: SAND, count: 4 }
+    ],
+    output: { item: SANDSTONE, count: 2 },
+    note: 'Compacted desert sandstone'
+  },
+  {
+    id: 'craft_glass',
+    title: 'Glass',
+    category: 'building',
+    ingredients: [
+      { item: SAND, count: 2 },
+      { item: COAL_ORE, count: 1 }
+    ],
+    output: { item: GLASS, count: 4 },
+    note: 'Clear architectural glass'
+  },
+  {
+    id: 'craft_bookshelf',
+    title: 'Bookshelf',
+    category: 'building',
+    requiresTable: true,
+    ingredients: [
+      { item: PLANKS, count: 6 }
+    ],
+    output: { item: BOOKSHELF, count: 1 },
+    note: 'Decorative library shelf'
+  },
+  {
+    id: 'craft_furnace',
+    title: 'Furnace',
+    category: 'building',
+    ingredients: [
+      { item: COBBLESTONE, count: 8 }
+    ],
+    output: { item: FURNACE, count: 1 },
+    note: 'Classic stone furnace block'
+  },
+  {
+    id: 'craft_chest',
+    title: 'Chest',
+    category: 'building',
+    ingredients: [
+      { item: PLANKS, count: 8 }
+    ],
+    output: { item: CHEST, count: 1 },
+    note: 'Classic wooden storage chest'
+  },
+  {
+    id: 'craft_glowstone',
+    title: 'Glowstone',
+    category: 'lighting',
+    requiresTable: true,
+    ingredients: [
+      { item: GOLD_ORE, count: 1 },
+      { item: GLASS, count: 1 }
+    ],
+    output: { item: GLOWSTONE, count: 2 },
+    note: 'Bright luminous block'
+  },
+  {
+    id: 'craft_tnt',
+    title: 'TNT',
+    category: 'logic',
+    requiresTable: true,
+    ingredients: [
+      { item: SAND, count: 4 },
+      { item: COAL_ORE, count: 2 }
+    ],
+    output: { item: TNT, count: 1 },
+    note: 'Explodes after 2.5s when triggered or powered'
+  },
+  {
+    id: 'craft_redstone_wire',
+    title: 'Redstone Wire',
+    category: 'logic',
+    ingredients: [
+      { item: IRON_ORE, count: 1 },
+      { item: COAL_ORE, count: 1 }
+    ],
+    output: { item: REDSTONE_WIRE, count: 6 },
+    note: 'Conducts redstone power up to 15 blocks'
+  },
+  {
+    id: 'craft_lever',
+    title: 'Lever Switch',
+    category: 'logic',
+    ingredients: [
+      { item: COBBLESTONE, count: 1 },
+      { item: ITEM_STICK, count: 1 }
+    ],
+    output: { item: LEVER_OFF, count: 2 },
+    note: 'Toggle ON/OFF to power redstone circuits'
+  },
+  {
+    id: 'craft_redstone_lamp',
+    title: 'Redstone Lamp',
+    category: 'logic',
+    requiresTable: true,
+    ingredients: [
+      { item: GLASS, count: 1 },
+      { item: REDSTONE_WIRE, count: 2 }
+    ],
+    output: { item: REDSTONE_LAMP_OFF, count: 1 },
+    note: 'Lights up when receiving redstone power'
+  },
+  {
+    id: 'craft_programmable_block',
+    title: 'Programmable Gate',
+    category: 'logic',
+    requiresTable: true,
+    ingredients: [
+      { item: IRON_ORE, count: 2 },
+      { item: REDSTONE_WIRE, count: 4 }
+    ],
+    output: { item: PROGRAMMABLE_BLOCK, count: 1 },
+    note: 'Press [E] to program Clock, Logic Gate, Delay, or Trigger'
+  },
+  {
     id: 'cook_meat_wood',
     title: 'Cook Meat (Wood Fire)',
     category: 'food',
@@ -185,7 +353,16 @@ export function isMaterialItem(item) {
 export function getItemCategory(item) {
   if (isTool(item)) return 'tools';
   if (isFood(item)) return 'food';
-  if (item === ITEM_TORCH || item === ITEM_DOOR || item === ITEM_BED) return 'lighting';
+  if (item === ITEM_TORCH || item === ITEM_DOOR || item === ITEM_BED || item === GLOWSTONE) return 'lighting';
+  if (
+    item === TNT ||
+    item === REDSTONE_WIRE ||
+    item === LEVER_OFF ||
+    item === REDSTONE_LAMP_OFF ||
+    item === PROGRAMMABLE_BLOCK
+  ) {
+    return 'logic';
+  }
   if (item === ITEM_CRAFTING_TABLE) return 'building';
   if (isMaterialItem(item)) return 'materials';
   if (typeof item === 'number') return 'blocks';

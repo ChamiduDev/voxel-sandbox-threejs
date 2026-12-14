@@ -82,6 +82,9 @@ const GRASS_BLADE_UNIFORMS = /* glsl */ `
   uniform float uDirtCut;
   uniform float uShadowSampleY;
   uniform float uShadowRadius;
+  uniform float uGrassFadeStart;
+  uniform float uGrassFadeEnd;
+  uniform vec3  uPlayerPos;
 
   #ifdef USE_SHADOWMAP
     varying vec4 vGrassShCoord[ GRASS_SHADOW_TAPS ];
@@ -118,7 +121,9 @@ const GRASS_BLADE_VERTEX = /* glsl */ `
   }
   vRockInfl = rockInfl;
 
-  float shrink = (1.0 - uDirtCut * vDirt) * (1.0 - uRockFlatten * rockInfl);
+  float _gDist = length(baseXZ - uPlayerPos.xz);
+  float _distFade = 1.0 - smoothstep(uGrassFadeStart, uGrassFadeEnd, _gDist);
+  float shrink = (1.0 - uDirtCut * vDirt) * (1.0 - uRockFlatten * rockInfl) * _distFade;
   transformed.y *= shrink;
 
   vBH = position.y * shrink;
@@ -284,7 +289,10 @@ export function createGrassBladeUniforms() {
     uTransShadow: { value: 1.0 },
 
     uDebugChannel: { value: 0 },
-    uWindFixLocal: { value: 1 }
+    uWindFixLocal: { value: 1 },
+    uGrassFadeStart: { value: 24.0 },
+    uGrassFadeEnd: { value: 34.0 },
+    uPlayerPos: { value: new THREE.Vector3() }
   };
 }
 

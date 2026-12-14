@@ -17,6 +17,7 @@ import { GameClient } from './network/GameClient.js';
 import { AuthAndMapUI } from './network/AuthAndMapUI.js';
 import { InGameAdminUI } from './network/InGameAdminUI.js';
 import { TelepadMenuUI } from './ui/TelepadMenuUI.js';
+import { ProgrammableBlockUI } from './ui/ProgrammableBlockUI.js';
 
 /* ------------------------------------------------------------------ */
 /*  Renderer / Scene / Camera                                         */
@@ -216,6 +217,46 @@ const npcTradeUI = new NpcTradeUI({
     saveGame(false);
   }
 });
+
+const programmableUI = new ProgrammableBlockUI({
+  world,
+  gameClient,
+  hud,
+  onOpenChange: (isOpen) => {
+    if (isOpen) {
+      interaction.setLeftDown(false);
+      clearMoveInput();
+      overlay.classList.add('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else if (!player.dead && !isResetting) {
+      requestLock();
+    }
+  }
+});
+
+interaction.onOpenProgrammable = (x, y, z) => programmableUI.open(x, y, z);
+
+world.onExplosion = (ex, ey, ez, radius) => {
+  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xff7722, 26, 0.9, 1.4, 0.8);
+  const dx = player.position.x - (ex + 0.5);
+  const dy = player.position.y - (ey + 0.5);
+  const dz = player.position.z - (ez + 0.5);
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < radius + 1.5 && !player.dead) {
+    const falloff = Math.max(0.2, 1 - dist / (radius + 1.5));
+    const dmg = Math.round(12 * falloff);
+    if (dmg > 0) player.damage(dmg, { knockback: new THREE.Vector3(dx, 0.6, dz).normalize().multiplyScalar(8 * falloff) });
+  }
+};
+
+const overlayControlsBtn = document.getElementById('overlay-controls-btn');
+const controlsSubpanel = document.getElementById('controls-subpanel');
+if (overlayControlsBtn && controlsSubpanel) {
+  overlayControlsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    controlsSubpanel.classList.toggle('open');
+  });
+}
 
 const craftingUI = new CraftingUI({
   hud,
@@ -633,7 +674,7 @@ mainMenuBtn.addEventListener('click', (e) => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (player.dead || craftingUI.isOpen || inventoryUI.isOpen || inGameAdminUI.isOpen) return;
+  if (player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || inGameAdminUI.isOpen) return;
   if (!document.pointerLockElement) requestLock();
 });
 
@@ -642,18 +683,29 @@ document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === renderer.domElement;
   if (locked) {
     overlay.classList.add('hidden');
+    if (controlsSubpanel) controlsSubpanel.classList.remove('open');
   } else {
     interaction.setLeftDown(false);
     clearMoveInput();
     // Only show pause/escape menu when pointer lock was released while browser still has focus (e.g. Escape key)
-    if (document.hasFocus() && worldLoopStarted && !player.dead && !craftingUI.isOpen && !inventoryUI.isOpen && !inGameAdminUI.isOpen) {
+    if (
+      document.hasFocus() &&
+      worldLoopStarted &&
+      !player.dead &&
+      !craftingUI.isOpen &&
+      !inventoryUI.isOpen &&
+      !npcTradeUI.isOpen &&
+      !telepadMenuUI.isOpen &&
+      !programmableUI.isOpen &&
+      !inGameAdminUI.isOpen
+    ) {
       overlay.classList.remove('hidden');
     }
   }
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen || inventoryUI.isOpen || inGameAdminUI.isOpen) return;
+  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || inGameAdminUI.isOpen) return;
   const sens = 0.0022;
   player.cameraYaw -= e.movementX * sens;
   player.cameraPitch -= e.movementY * sens;
@@ -666,7 +718,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mousedown', (e) => {
-  if (isMobileDevice() || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || inGameAdminUI.isOpen) return;
+  if (isMobileDevice() || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || inGameAdminUI.isOpen) return;
   if (
     e.target.closest('#overlay') ||
     e.target.closest('#hotbar') ||
@@ -722,6 +774,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (programmableUI.isOpen) {
+    if (e.code === 'Escape') programmableUI.close();
+    return;
+  }
+
   if (e.code === 'KeyE') {
     e.preventDefault();
     if (npcTradeUI.isOpen) {
@@ -730,6 +787,9 @@ window.addEventListener('keydown', (e) => {
     } else if (!craftingUI.isOpen && !inventoryUI.isOpen) {
       if (interaction.isTargetingCraftingTable()) {
         craftingUI.open(true);
+        return;
+      }
+      if (interaction.interactSpecialAtTarget()) {
         return;
       }
       const bed = interaction.getBedUnderOrTargeted();
@@ -934,6 +994,7 @@ function animate() {
   interaction.update(dt);
   mobManager.update(dt);
   world.update(dt);
+  world.updateLOD(player.position.x, player.position.z);
   environment.update(dt, player.position);
   world.syncGrassEnvironment(environment.sunLight, environment.rainAmount);
 
@@ -951,6 +1012,7 @@ function animate() {
     inventoryUI.isOpen ||
     npcTradeUI.isOpen ||
     telepadMenuUI.isOpen ||
+    programmableUI.isOpen ||
     inGameAdminUI.isOpen ||
     !overlay.classList.contains('hidden');
 

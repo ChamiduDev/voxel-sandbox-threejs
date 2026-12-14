@@ -786,6 +786,12 @@ export class GameClient {
         }
       }
 
+      if (Array.isArray(msg.explosions) && msg.explosions.length > 0 && this.world?.onExplosion) {
+        for (const ex of msg.explosions) {
+          this.world.onExplosion(ex.x, ex.y, ex.z, ex.radius || 3.5);
+        }
+      }
+
       // Remove players that left interest radius, died, or disconnected
       for (const [id, rp] of this.remotePlayers.entries()) {
         if (!seenIds.has(id)) {
@@ -1274,6 +1280,16 @@ export class GameClient {
   sendBedDelete(bedId) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: 'bed_delete', bedId }));
+  }
+
+  sendTntIgnite(x, y, z) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'tnt_ignite', x, y, z }));
+  }
+
+  sendProgrammableUpdate(cfg) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'programmable_update', ...cfg }));
   }
 
   /**

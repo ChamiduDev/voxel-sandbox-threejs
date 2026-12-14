@@ -24,6 +24,12 @@ import {
   CRAFTING_TABLE,
   BED_PILLOW,
   BED_BODY,
+  TNT,
+  LEVER_OFF,
+  LEVER_ON,
+  REDSTONE_WIRE,
+  REDSTONE_WIRE_ON,
+  PROGRAMMABLE_BLOCK,
   isDoorBlock,
   isBedBlock,
   isCraftingTableBlock,
@@ -543,6 +549,35 @@ export class BlockInteraction {
     return Boolean(this.target && isCraftingTableBlock(this.target.type));
   }
 
+  interactSpecialAtTarget() {
+    if (!this.target) return false;
+    const t = this.target;
+    if (t.type === TNT) {
+      if (this.world.igniteTNT(t.x, t.y, t.z, 2.5)) {
+        this.particles.spawn(t.x, t.y + 1.0, t.z, 0xff8822, 10, 0.35, 0.45, 0.5);
+        this.hud.showToast('TNT ignited! (2.5s)', 1.5);
+        if (this.gameClient && typeof this.gameClient.sendTntIgnite === 'function') {
+          this.gameClient.sendTntIgnite(t.x, t.y, t.z);
+        }
+      }
+      return true;
+    }
+    if (t.type === LEVER_OFF || t.type === LEVER_ON) {
+      const next = t.type === LEVER_OFF ? LEVER_ON : LEVER_OFF;
+      this.world.setBlock(t.x, t.y, t.z, next, true);
+      this.world.updateRedstoneNetwork(t.x, t.y, t.z);
+      this.hud.showToast(next === LEVER_ON ? 'Lever: ON' : 'Lever: OFF', 1.2);
+      return true;
+    }
+    if (t.type === PROGRAMMABLE_BLOCK) {
+      if (typeof this.onOpenProgrammable === 'function') {
+        this.onOpenProgrammable(t.x, t.y, t.z);
+      }
+      return true;
+    }
+    return false;
+  }
+
   getCardinalAxes() {
     const yaw = this.player.yaw || 0;
     const sin = Math.sin(yaw);
@@ -836,6 +871,11 @@ export class BlockInteraction {
       if (typeof this.onOpenCraftingTable === 'function') {
         this.onOpenCraftingTable();
       }
+      return;
+    }
+
+    // 1d. Interact with TNT, Lever, or Programmable Block
+    if (this.interactSpecialAtTarget()) {
       return;
     }
 

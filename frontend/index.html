@@ -132,22 +132,26 @@
     /* ---------- Hotbar (10 slots: 1-9, 0) ---------- */
     #hotbar {
       position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
-      display: flex; gap: 4px; padding: 4px;
-      background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.22);
-      border-radius: 4px; z-index: 10;
+      display: flex; gap: 3px; padding: 5px;
+      background: #8b8b8b;
+      border: 3px solid #2b2b2b;
+      box-shadow: inset 2px 2px 0 #d9d9d9, inset -2px -2px 0 #555555, 0 8px 20px rgba(0,0,0,0.55);
+      border-radius: 2px; z-index: 10;
     }
     .slot {
-      position: relative; width: 50px; height: 50px;
-      background: rgba(255,255,255,.07);
-      border: 2px solid rgba(255,255,255,.16);
+      position: relative; width: 48px; height: 48px;
+      background: #8b8b8b;
+      border-top: 2px solid #373737; border-left: 2px solid #373737;
+      border-right: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
       display: flex; align-items: center; justify-content: center;
-      border-radius: 2px; cursor: pointer;
+      cursor: pointer;
     }
-    .slot.food-slot { border-color: rgba(255, 190, 140, 0.25); }
+    .slot.food-slot { background: #93857c; }
     .slot.selected {
-      border-color: #ffffff;
-      background: rgba(255,255,255,.26);
-      box-shadow: 0 0 10px rgba(255,255,255,.35);
+      background: #a9a9a9;
+      outline: 2px solid #ffffff;
+      outline-offset: -1px;
+      box-shadow: 0 0 8px rgba(255,255,255,0.45);
     }
     .slot canvas {
       width: 34px; height: 34px;
@@ -162,193 +166,217 @@
       color: rgba(255,255,255,.5);
     }
 
-    /* ---------- Crafting & Inventory Modal ---------- */
+    /* ---------- Classic Minecraft UI Shared Theme ---------- */
+    .mc-modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.66);
+      display: flex; align-items: center; justify-content: center; z-index: 26;
+    }
+    .mc-modal-backdrop.hidden { display: none; }
+    .mc-window {
+      background: #c6c6c6; color: #222;
+      border: 3px solid #1e1e1e;
+      box-shadow: inset 3px 3px 0 #ffffff, inset -3px -3px 0 #555555, 0 18px 42px rgba(0,0,0,0.7);
+      font-family: "Courier New", monospace;
+    }
+    .mc-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 12px; font-weight: bold; font-size: 14px; letter-spacing: 1px;
+      color: #2b2b2b; border-bottom: 2px solid #8b8b8b;
+    }
+    .mc-close-btn {
+      background: #8b8b8b; color: #fff; border: 2px solid #373737;
+      padding: 2px 8px; font-weight: bold; cursor: pointer; font-family: inherit;
+    }
+    .mc-close-btn:hover { background: #a84242; }
+    .mc-btn {
+      background: #8b8b8b; color: #fff; font-family: inherit; font-weight: bold;
+      font-size: 12px; padding: 7px 14px; cursor: pointer; text-shadow: 1px 1px 0 #222;
+      border-top: 2px solid #d9d9d9; border-left: 2px solid #d9d9d9;
+      border-right: 2px solid #373737; border-bottom: 2px solid #373737;
+    }
+    .mc-btn:hover:not(:disabled) { background: #7388a8; }
+    .mc-btn.primary { background: #3c8527; border-top-color: #6bc349; border-left-color: #6bc349; border-right-color: #1e4d12; border-bottom-color: #1e4d12; }
+    .mc-btn.primary:hover:not(:disabled) { background: #4da333; }
+    .mc-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .mc-select, .mc-input {
+      background: #222; color: #f8fafc; border: 2px solid #555; padding: 4px 8px;
+      font-family: inherit; font-size: 12px;
+    }
+    .prog-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; font-weight: bold; }
+
+    /* ---------- Crafting & Inventory Modal (Classic Minecraft Vibe) ---------- */
     #crafting-overlay {
-      position: fixed; inset: 0; background: rgba(4, 10, 16, 0.74);
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68);
       display: flex; align-items: center; justify-content: center;
-      z-index: 22; transition: opacity 0.18s;
+      z-index: 22; transition: opacity 0.14s;
     }
     #crafting-overlay.hidden { opacity: 0; pointer-events: none; }
     #crafting-panel {
-      width: 960px; max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 40px);
-      display: flex; flex-direction: column;
-      background: rgba(18, 22, 28, 0.97);
-      border: 2px solid rgba(255, 255, 255, 0.28);
-      border-radius: 6px; padding: 16px 18px; color: #fff;
-      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+      width: 780px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 36px);
+      display: flex; flex-direction: column; gap: 8px;
+      background: #c6c6c6; color: #2b2b2b;
+      border: 3px solid #1e1e1e;
+      box-shadow: inset 3px 3px 0 #ffffff, inset -3px -3px 0 #555555, 0 18px 42px rgba(0,0,0,0.72);
+      padding: 12px 14px;
     }
     #crafting-header {
       display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 10px; padding-bottom: 10px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+      padding-bottom: 6px; border-bottom: 2px solid #8b8b8b;
     }
-    #crafting-header h2 { font-size: 19px; letter-spacing: 3px; text-shadow: 2px 2px 0 #000; }
+    #crafting-header h2 { font-size: 16px; letter-spacing: 1.5px; color: #2b2b2b; }
     #crafting-close {
-      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.3);
-      color: #fff; padding: 4px 12px; font-family: inherit; font-weight: bold;
-      cursor: pointer; border-radius: 3px;
+      background: #8b8b8b; border: 2px solid #373737; color: #fff;
+      padding: 3px 10px; font-family: inherit; font-weight: bold; cursor: pointer;
     }
-    #crafting-close:hover { background: rgba(255, 255, 255, 0.24); }
-    #crafting-summary {
-      display: flex; flex-wrap: wrap; gap: 8px;
-      margin-bottom: 12px; padding: 8px 10px;
-      background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 4px;
-    }
-    .summary-chip {
-      display: inline-flex; align-items: center; gap: 5px;
-      background: rgba(255, 255, 255, 0.06); padding: 3px 8px; border-radius: 3px;
-      font-size: 12px; font-weight: bold; color: #e2ebf5;
-    }
+    #crafting-close:hover { background: #a84242; }
+    #crafting-summary { display: none; }
     #crafting-body {
-      display: flex; flex-direction: column; gap: 10px;
+      display: grid; grid-template-columns: 1fr 240px; gap: 10px;
       min-height: 0; overflow: hidden;
     }
-    .cat-tabs {
-      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
+    @media (max-width: 680px) {
+      #crafting-body { grid-template-columns: 1fr; }
     }
+    .cat-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
     .cat-tab {
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      color: #cbd5e1; padding: 5px 12px; font-family: inherit;
-      font-size: 12px; font-weight: bold; border-radius: 4px; cursor: pointer;
+      background: #9e9e9e; color: #222; padding: 5px 9px;
+      border-top: 2px solid #d9d9d9; border-left: 2px solid #d9d9d9;
+      border-right: 2px solid #555555; border-bottom: 2px solid #555555;
+      font-family: inherit; font-size: 12px; font-weight: bold; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
     }
-    .cat-tab:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+    .cat-tab:hover { background: #b4b4b4; }
     .cat-tab.active {
-      background: rgba(56, 189, 248, 0.22);
-      border-color: #38bdf8; color: #fff;
+      background: #c6c6c6; border-top-color: #ffffff; border-left-color: #ffffff;
+      outline: 2px solid #3c8527;
     }
-    #quick-torch-bar {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 8px 12px; border-radius: 4px;
-      background: rgba(255, 168, 38, 0.12);
-      border: 1px solid rgba(255, 180, 70, 0.45);
+    #quick-torch-bar { display: none; }
+    #crafting-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+      gap: 4px; padding: 8px; overflow-y: auto; max-height: 330px;
+      background: #a8a8a8;
+      border-top: 2px solid #555555; border-left: 2px solid #555555;
+      border-right: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
+      align-content: start;
     }
-    #quick-torch-hint { font-size: 12px; color: #fde68a; }
-    #quick-torch-btn {
-      padding: 6px 14px; font-family: inherit; font-weight: bold; font-size: 12px;
-      border-radius: 4px; cursor: pointer;
-      background: #d97706; border: 2px solid #fbbf24; color: #fff;
-      text-shadow: 1px 1px 0 #000;
+    .craft-slot {
+      position: relative; width: 52px; height: 52px;
+      background: #8b8b8b;
+      border-top: 2px solid #373737; border-left: 2px solid #373737;
+      border-right: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: transform 0.08s;
     }
-    #quick-torch-btn:hover:not(:disabled) { background: #f59e0b; }
-    #quick-torch-btn:disabled {
-      background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.2);
-      color: rgba(255,255,255,0.35); cursor: not-allowed; text-shadow: none;
+    .craft-slot:hover { background: #a2a2a2; }
+    .craft-slot.craftable {
+      background: #77946e;
+      box-shadow: inset 0 0 0 1px #a6f77b;
     }
-    .craft-actions { display: flex; gap: 6px; flex-shrink: 0; }
-    .craft-btn.secondary {
-      background: rgba(56, 189, 248, 0.2); border-color: #38bdf8; padding: 7px 10px;
+    .craft-slot.craftable:hover { background: #84a879; }
+    .craft-slot.locked { opacity: 0.45; }
+    .craft-slot.selected { outline: 2px solid #facc15; outline-offset: -2px; }
+    .craft-slot canvas { width: 34px; height: 34px; image-rendering: pixelated; }
+    .craft-slot-qty {
+      position: absolute; right: 3px; bottom: 1px; font-size: 11px;
+      font-weight: bold; color: #fff; text-shadow: 1px 1px 0 #000;
     }
-    .craft-btn.secondary:hover:not(:disabled) { background: rgba(56, 189, 248, 0.35); }
-    #crafting-list {
-      display: flex; flex-direction: column; gap: 8px;
-      overflow-y: auto; padding-right: 4px;
+    #crafting-detail {
+      display: flex; flex-direction: column; gap: 10px; padding: 10px;
+      background: #b2b2b2;
+      border-top: 2px solid #555555; border-left: 2px solid #555555;
+      border-right: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
     }
-    .craft-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 4px; padding: 8px 10px;
-      transition: border-color 0.15s, background 0.15s;
+    .detail-head { display: flex; align-items: center; gap: 8px; }
+    .detail-title { font-size: 13px; font-weight: bold; color: #1e1e1e; }
+    .detail-ings { display: flex; flex-wrap: wrap; gap: 6px; }
+    .detail-ing-slot {
+      position: relative; width: 42px; height: 42px;
+      background: #8b8b8b;
+      border-top: 2px solid #373737; border-left: 2px solid #373737;
+      border-right: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
+      display: flex; align-items: center; justify-content: center;
     }
-    .craft-row.craftable {
-      background: rgba(45, 110, 62, 0.16);
-      border-color: rgba(102, 224, 128, 0.45);
+    .detail-ing-slot.missing { background: #8f5656; }
+    .detail-ing-slot canvas { width: 26px; height: 26px; image-rendering: pixelated; }
+    .detail-ing-count {
+      position: absolute; right: 2px; bottom: 0px; font-size: 10px;
+      font-weight: bold; color: #fff; text-shadow: 1px 1px 0 #000;
     }
-    .craft-info { flex: 1; min-width: 0; }
-    .craft-title { font-size: 13px; font-weight: bold; margin-bottom: 5px; color: #f5f7fa; }
-    .craft-formula { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-    .craft-chip {
-      display: inline-flex; align-items: center; gap: 4px;
-      background: rgba(80, 170, 95, 0.16); border: 1px solid rgba(110, 220, 130, 0.45);
-      padding: 2px 6px; border-radius: 3px; font-size: 11px; color: #d6ffe0;
-    }
-    .craft-chip.missing {
-      background: rgba(190, 55, 55, 0.18); border-color: rgba(235, 95, 95, 0.48);
-      color: #ffc9c9;
-    }
-    .craft-chip.output {
-      background: rgba(245, 195, 75, 0.16); border-color: rgba(245, 195, 75, 0.5);
-      color: #fff2c2;
-    }
-    .craft-icon { width: 22px; height: 22px; image-rendering: pixelated; image-rendering: crisp-edges; }
-    .craft-op { color: rgba(255, 255, 255, 0.6); font-weight: bold; font-size: 13px; }
-    .craft-note { margin-top: 4px; font-size: 11px; color: #9ab3c7; }
+    .detail-note { font-size: 11px; color: #3f3f3f; line-height: 1.35; min-height: 28px; }
+    .craft-actions { display: flex; gap: 6px; margin-top: auto; }
+    .craft-icon { width: 28px; height: 28px; image-rendering: pixelated; image-rendering: crisp-edges; }
     .craft-btn {
-      padding: 7px 14px; font-family: inherit; font-weight: bold; font-size: 12px;
-      letter-spacing: 1px; border-radius: 3px; cursor: pointer;
-      background: #2f8f46; border: 2px solid #63d47d; color: #fff;
-      text-shadow: 1px 1px 0 #000;
+      flex: 1; padding: 7px 10px; font-family: inherit; font-weight: bold; font-size: 12px;
+      cursor: pointer; background: #3c8527; color: #fff; text-shadow: 1px 1px 0 #000;
+      border-top: 2px solid #6bc349; border-left: 2px solid #6bc349;
+      border-right: 2px solid #1e4d12; border-bottom: 2px solid #1e4d12;
     }
-    .craft-btn:hover:not(:disabled) { background: #38a853; }
+    .craft-btn:hover:not(:disabled) { background: #4da333; }
     .craft-btn:disabled {
-      background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2);
-      color: rgba(255, 255, 255, 0.35); cursor: not-allowed; text-shadow: none;
+      background: #777; border-color: #555; color: #bbb; cursor: not-allowed; text-shadow: none;
     }
 
-    /* ---------- Inventory Modal & Survival Prompts ---------- */
+    /* ---------- Inventory Modal (Classic Minecraft Vibe) ---------- */
     #inventory-overlay {
-      position: fixed; inset: 0; background: rgba(4, 10, 16, 0.74);
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68);
       display: flex; align-items: center; justify-content: center;
-      z-index: 23; transition: opacity 0.18s;
+      z-index: 23; transition: opacity 0.14s;
     }
     #inventory-overlay.hidden { opacity: 0; pointer-events: none; }
     #inventory-panel {
-      width: 760px; max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 40px);
-      display: flex; flex-direction: column; gap: 10px;
-      background: rgba(18, 22, 28, 0.97);
-      border: 2px solid rgba(255, 255, 255, 0.28);
-      border-radius: 6px; padding: 16px 18px; color: #fff;
-      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+      width: 600px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 36px);
+      display: flex; flex-direction: column; gap: 8px;
+      background: #c6c6c6; color: #2b2b2b;
+      border: 3px solid #1e1e1e;
+      box-shadow: inset 3px 3px 0 #ffffff, inset -3px -3px 0 #555555, 0 18px 42px rgba(0,0,0,0.72);
+      padding: 12px 14px;
     }
     #inventory-header {
       display: flex; align-items: center; justify-content: space-between;
-      padding-bottom: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+      padding-bottom: 6px; border-bottom: 2px solid #8b8b8b;
     }
-    #inventory-header h2 { font-size: 19px; letter-spacing: 3px; text-shadow: 2px 2px 0 #000; }
+    #inventory-header h2 { font-size: 16px; letter-spacing: 1.5px; color: #2b2b2b; }
     #inventory-close {
-      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.3);
-      color: #fff; padding: 4px 12px; font-family: inherit; font-weight: bold;
-      cursor: pointer; border-radius: 3px;
+      background: #8b8b8b; border: 2px solid #373737; color: #fff;
+      padding: 3px 10px; font-family: inherit; font-weight: bold; cursor: pointer;
     }
-    #inventory-close:hover { background: rgba(255, 255, 255, 0.24); }
+    #inventory-close:hover { background: #a84242; }
     #inventory-body {
-      display: flex; flex-direction: column; gap: 10px;
-      background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 5px; padding: 12px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 8px;
+      background: #b2b2b2;
+      border-top: 2px solid #555555; border-left: 2px solid #555555;
+      border-right: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
+      padding: 10px; overflow-y: auto;
     }
     .inv-section-head {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      font-size: 12px; font-weight: bold; letter-spacing: 1px; color: #cfe2f2;
+      font-size: 11px; font-weight: bold; letter-spacing: 0.8px; color: #3f3f3f;
     }
-    .inv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .inv-actions { display: flex; flex-wrap: wrap; gap: 5px; }
     .inv-action-btn {
-      background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.25);
-      color: #fff; font-family: inherit; font-size: 11px; font-weight: bold;
-      padding: 4px 9px; border-radius: 3px; cursor: pointer;
+      background: #8b8b8b; color: #fff; font-family: inherit; font-size: 11px; font-weight: bold;
+      padding: 4px 8px; cursor: pointer; text-shadow: 1px 1px 0 #222;
+      border-top: 2px solid #d9d9d9; border-left: 2px solid #d9d9d9;
+      border-right: 2px solid #373737; border-bottom: 2px solid #373737;
     }
-    .inv-action-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.2); }
-    .inv-action-btn.warn { border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
-    .inv-action-btn.warn:hover:not(:disabled) { background: rgba(217, 119, 6, 0.35); }
-    .inv-action-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .inv-action-btn:hover:not(:disabled) { background: #7388a8; }
+    .inv-action-btn.warn { background: #a35e28; }
+    .inv-action-btn:disabled { opacity: 0.4; cursor: not-allowed; }
     #inventory-swap-hint {
-      font-size: 11px; line-height: 1.45; color: #9db8cc;
-      background: rgba(255, 255, 255, 0.04); padding: 6px 8px; border-radius: 3px;
+      font-size: 11px; color: #2b2b2b; font-weight: bold;
+      background: #c6c6c6; padding: 5px 8px;
+      border: 1px solid #777;
     }
     #inventory-hotbar-grid {
-      display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px;
+      display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px;
     }
-    @media (max-width: 700px) {
+    @media (max-width: 620px) {
       #inventory-hotbar-grid { grid-template-columns: repeat(5, 1fr); }
     }
     #inventory-storage-grid {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
-    }
-    @media (max-width: 600px) {
-      #inventory-storage-grid { grid-template-columns: repeat(2, 1fr); }
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 3px;
     }
     .inv-cell.dimmed { opacity: 0.35; }
     #interact-prompt {
@@ -369,42 +397,35 @@
     .prompt-badge.locked { background: rgba(220, 38, 38, 0.35); border: 1px solid #f87171; color: #fecaca; }
     .prompt-badge.unlocked { background: rgba(22, 163, 74, 0.35); border: 1px solid #4ade80; color: #bbf7d0; }
     .inv-cell {
-      position: relative; height: 52px;
-      background: rgba(255, 255, 255, 0.07);
-      border: 2px solid rgba(255, 255, 255, 0.18);
-      border-radius: 3px; cursor: pointer;
+      position: relative; height: 50px;
+      background: #8b8b8b;
+      border-top: 2px solid #373737; border-left: 2px solid #373737;
+      border-right: 2px solid #ffffff; border-bottom: 2px solid #ffffff;
+      cursor: pointer;
       display: flex; align-items: center; justify-content: center;
     }
-    .inv-cell.empty { background: rgba(255, 255, 255, 0.02); border-style: dashed; }
+    .inv-cell:hover { background: #a0a0a0; }
+    .inv-cell.empty { background: #7e7e7e; }
     .inv-cell.picked {
-      border-color: #ffd43b; background: rgba(255, 212, 59, 0.18);
-      box-shadow: 0 0 8px rgba(255, 212, 59, 0.4);
+      background: #a99b68;
+      outline: 2px solid #facc15; outline-offset: -2px;
     }
     .inv-cell.targetable:hover {
-      border-color: #63d47d; background: rgba(99, 212, 125, 0.16);
+      background: #7f9d76;
     }
-    .inv-cell canvas { width: 30px; height: 30px; }
+    .inv-cell canvas { width: 32px; height: 32px; image-rendering: pixelated; }
     .inv-key {
-      position: absolute; left: 4px; top: 1px; font-size: 10px;
-      color: rgba(255, 255, 255, 0.55);
+      position: absolute; left: 3px; top: 1px; font-size: 9px;
+      color: rgba(255, 255, 255, 0.7); text-shadow: 1px 1px 0 #000;
     }
     .inv-count {
-      position: absolute; right: 4px; bottom: 2px; font-size: 11px;
+      position: absolute; right: 3px; bottom: 1px; font-size: 11px;
       font-weight: bold; color: #fff; text-shadow: 1px 1px 0 #000;
     }
-    .storage-cell {
-      height: auto; min-height: 44px; padding: 6px 8px;
-      justify-content: flex-start; gap: 7px;
-    }
-    .storage-cell canvas { width: 24px; height: 24px; flex-shrink: 0; }
-    .storage-name {
-      font-size: 11px; color: #e8f0f8; overflow: hidden;
-      text-overflow: ellipsis; white-space: nowrap; padding-right: 18px;
-    }
+    .storage-cell { height: 50px; padding: 0; justify-content: center; }
     .storage-empty {
-      grid-column: 1 / -1; font-size: 11px; line-height: 1.5; color: #899fb0;
-      padding: 10px; text-align: center; border: 1px dashed rgba(255,255,255,0.16);
-      border-radius: 4px;
+      grid-column: 1 / -1; font-size: 11px; color: #3f3f3f;
+      padding: 12px; text-align: center;
     }
 
     /* ---------- Main Menu (No 3D world behind it) ---------- */
@@ -444,38 +465,59 @@
     }
     #in-game-admin-overlay.hidden { display: none; }
 
-    /* ---------- Overlay ---------- */
+    /* ---------- Escape / Game Menu Overlay ---------- */
     #overlay, #death-overlay {
-      position: fixed; inset: 0; background: rgba(4,8,14,.82);
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68);
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      color: #fff; text-align: center; z-index: 20; cursor: pointer;
-      transition: opacity .25s;
+      color: #fff; text-align: center; z-index: 20;
+      transition: opacity .16s;
     }
     #death-overlay { background: rgba(58, 8, 10, 0.78); z-index: 25; }
     #overlay.hidden, #death-overlay.hidden { opacity: 0; pointer-events: none; }
-    #overlay h1 {
-      font-size: 44px; letter-spacing: 6px; margin-bottom: 12px;
-      text-shadow: 4px 4px 0 #1c3a1c;
+    .pause-card {
+      width: min(360px, 90vw); padding: 20px 22px;
+      background: #c6c6c6; color: #222;
+      border: 3px solid #1e1e1e;
+      box-shadow: inset 3px 3px 0 #ffffff, inset -3px -3px 0 #555555, 0 18px 44px rgba(0,0,0,0.75);
+      display: flex; flex-direction: column; align-items: stretch; gap: 10px;
     }
+    .pause-card h1 {
+      font-size: 22px; letter-spacing: 3px; margin-bottom: 4px; color: #2b2b2b; text-shadow: none;
+    }
+    .overlay-actions {
+      display: flex; flex-direction: column; gap: 8px; margin-top: 4px;
+    }
+    #overlay .play {
+      padding: 10px 16px; font-size: 13px; letter-spacing: 1.5px;
+      background: #7d7d7d; color: #fff; font-family: inherit; font-weight: bold;
+      cursor: pointer; text-shadow: 1px 1px 0 #222;
+      border-top: 2px solid #d9d9d9; border-left: 2px solid #d9d9d9;
+      border-right: 2px solid #373737; border-bottom: 2px solid #373737;
+    }
+    #overlay .play:hover { background: #6b88b4; }
+    #overlay .play.primary-mc {
+      background: #3c8527; border-top-color: #6bc349; border-left-color: #6bc349;
+      border-right-color: #1e4d12; border-bottom-color: #1e4d12;
+    }
+    #overlay .play.primary-mc:hover { background: #4da333; }
+    #overlay .play.hidden { display: none; }
+    #controls-subpanel {
+      display: none; text-align: left; font-size: 11px; line-height: 1.7;
+      background: #2b2b2b; color: #e2e8f0; padding: 10px 12px;
+      border: 2px solid #1e1e1e;
+    }
+    #controls-subpanel.open { display: block; }
     #death-overlay h1 {
       font-size: 48px; letter-spacing: 6px; margin-bottom: 12px;
       color: #ff6b6b; text-shadow: 4px 4px 0 #2b0606;
     }
-    #overlay p, #death-overlay p { font-size: 15px; line-height: 1.9; color: #b9c9d6; }
-    .overlay-actions {
-      display: flex; gap: 14px; margin-top: 26px; flex-wrap: wrap; justify-content: center;
-    }
-    #overlay .play, #death-overlay .play {
-      padding: 12px 30px; font-size: 17px; letter-spacing: 3px;
+    #death-overlay p { font-size: 15px; line-height: 1.9; color: #b9c9d6; }
+    #death-overlay .play {
+      margin-top: 26px; padding: 12px 30px; font-size: 17px; letter-spacing: 3px;
       border: 2px solid #fff; background: rgba(255,255,255,.1); color: #fff;
       font-family: inherit; font-weight: bold; cursor: pointer;
     }
-    #overlay .play:hover, #death-overlay .play:hover { background: rgba(255,255,255,.25); }
-    #overlay .play.secondary {
-      border-color: rgba(255, 255, 255, 0.45); color: #d8e2ec; font-size: 14px;
-    }
-    #overlay .play.hidden { display: none; }
-    #death-overlay .play { margin-top: 26px; }
+    #death-overlay .play:hover { background: rgba(255,255,255,.25); }
     kbd {
       background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.3);
       padding: 1px 6px; border-radius: 3px; font-family: inherit;
@@ -677,16 +719,17 @@
     <div id="crafting-panel">
       <div id="crafting-header">
         <h2>CRAFTING</h2>
-        <button id="crafting-close">CLOSE (C)</button>
+        <button id="crafting-close">✕</button>
       </div>
       <div id="crafting-summary"></div>
       <div id="crafting-tabs" class="cat-tabs"></div>
       <div id="quick-torch-bar">
-        <span id="quick-torch-hint">Quick Torch</span>
-        <button id="quick-torch-btn">QUICK CRAFT TORCH</button>
+        <span id="quick-torch-hint"></span>
+        <button id="quick-torch-btn"></button>
       </div>
       <div id="crafting-body">
-        <div id="crafting-list"></div>
+        <div id="crafting-grid"></div>
+        <div id="crafting-detail"></div>
       </div>
     </div>
   </div>
@@ -732,18 +775,21 @@
   </div>
 
   <div id="overlay" class="hidden">
-    <h1>PAUSED</h1>
-    <p>
-      <kbd>WASD</kbd> move &nbsp;·&nbsp; <kbd>Shift</kbd> sprint &nbsp;·&nbsp; <kbd>Space</kbd> jump &nbsp;·&nbsp; <kbd>I</kbd>/<kbd>Tab</kbd> inventory &nbsp;·&nbsp; <kbd>C</kbd> crafting<br />
-      <kbd>Left Click</kbd> mine / harvest / attack &nbsp;·&nbsp; <kbd>Right Click</kbd> place / till / eat &nbsp;·&nbsp; <kbd>E</kbd> interact (door / NPC)<br />
-      <kbd>R</kbd> lock/unlock door &nbsp;·&nbsp; <kbd>Q</kbd> drop held item &nbsp;·&nbsp; <kbd>F</kbd> eat food &nbsp;·&nbsp; <kbd>1</kbd>-<kbd>0</kbd> select slot &nbsp;·&nbsp; <kbd>V</kbd> camera<br />
-      <kbd>T</kbd> advance time &nbsp;·&nbsp; <kbd>G</kbd> freeze time &nbsp;·&nbsp; <kbd>Y</kbd> cycle weather &nbsp;·&nbsp; <kbd>H</kbd> freeze weather &nbsp;·&nbsp; <kbd>F5</kbd> save
-    </p>
-    <div class="overlay-actions">
-      <button class="play" id="play-btn">CLICK TO PLAY</button>
-      <button class="play secondary" id="overlay-settings-btn">SETTINGS</button>
-      <button class="play secondary hidden" id="new-world-btn">NEW GAME</button>
-      <button class="play secondary" id="main-menu-btn">MAIN MENU</button>
+    <div class="pause-card">
+      <h1>GAME MENU</h1>
+      <div class="overlay-actions">
+        <button class="play primary-mc" id="play-btn">Back to Game</button>
+        <button class="play" id="overlay-settings-btn">Options &amp; Audio</button>
+        <button class="play" id="overlay-controls-btn">Controls</button>
+        <button class="play hidden" id="new-world-btn">New World</button>
+        <button class="play" id="main-menu-btn">Save &amp; Quit to Title</button>
+      </div>
+      <div id="controls-subpanel">
+        <b>WASD</b> Move · <b>Space</b> Jump · <b>Shift</b> Sprint<br/>
+        <b>LMB</b> Mine/Attack · <b>RMB</b> Place/Use · <b>E</b> Interact<br/>
+        <b>I/Tab</b> Inventory · <b>C</b> Crafting · <b>Q</b> Drop · <b>F</b> Eat<br/>
+        <b>R</b> Lock Door · <b>L</b> Torch · <b>V</b> Camera · <b>F5</b> Save
+      </div>
     </div>
   </div>
 

@@ -168,48 +168,140 @@ export function buildFishModel(mob) {
   mob.tailPivot = tailPivot;
 }
 
-export function buildNpcModel(mob, variant = 'trader') {
-  const skin = mkLambert(0xe0b596, mob.flashMaterials);
-  const tunic = mkLambert(variant === 'scout' ? 0x2e6f40 : 0x3b5998, mob.flashMaterials);
-  const pants = mkLambert(0x3a322c, mob.flashMaterials);
-  const hair = mkLambert(variant === 'scout' ? 0x5c3a21 : 0x2b241d, mob.flashMaterials);
+function makePixelTex(w, h, drawFn) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  drawFn(ctx, w, h);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.66, 0.26), tunic);
+function mkTexturedLambert(tex, flashMaterials) {
+  const m = new THREE.MeshLambertMaterial({ map: tex });
+  if (flashMaterials) flashMaterials.push(m);
+  return m;
+}
+
+export function buildNpcModel(mob, variant = 'trader') {
+  const isScout = variant === 'scout';
+  const skin = mkLambert(0xe0b596, mob.flashMaterials);
+  const robeHex = isScout ? '#2b633c' : '#5e402b';
+  const trimHex = isScout ? '#a3e635' : '#eab308';
+  const apronHex = isScout ? '#3f4d36' : '#3a548c';
+  const hairHex = isScout ? '#4b311d' : '#261e17';
+
+  const faceTex = makePixelTex(16, 16, (ctx) => {
+    ctx.fillStyle = '#e0b596';
+    ctx.fillRect(0, 0, 16, 16);
+    // Hairline / sideburns
+    ctx.fillStyle = hairHex;
+    ctx.fillRect(0, 0, 16, 3);
+    ctx.fillRect(0, 3, 2, 4);
+    ctx.fillRect(14, 3, 2, 4);
+    // Iconic villager brow
+    ctx.fillStyle = '#3b2416';
+    ctx.fillRect(3, 5, 10, 2);
+    // Eyes (white sclera + colored iris)
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(3, 7, 3, 2);
+    ctx.fillRect(10, 7, 3, 2);
+    ctx.fillStyle = isScout ? '#15803d' : '#1d4ed8';
+    ctx.fillRect(4, 7, 2, 2);
+    ctx.fillRect(10, 7, 2, 2);
+    // Subtle mouth
+    ctx.fillStyle = '#9c664a';
+    ctx.fillRect(6, 13, 4, 1);
+  });
+
+  const robeTex = makePixelTex(16, 16, (ctx) => {
+    ctx.fillStyle = robeHex;
+    ctx.fillRect(0, 0, 16, 16);
+    // Collar & apron
+    ctx.fillStyle = apronHex;
+    ctx.fillRect(3, 2, 10, 13);
+    // Sash / trim
+    ctx.fillStyle = trimHex;
+    ctx.fillRect(7, 2, 2, 5);
+    // Leather belt + buckle
+    ctx.fillStyle = '#291d14';
+    ctx.fillRect(0, 9, 16, 2);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(6, 9, 4, 2);
+  });
+
+  const faceMat = mkTexturedLambert(faceTex, mob.flashMaterials);
+  const robeMat = mkTexturedLambert(robeTex, mob.flashMaterials);
+  const robePlain = mkLambert(isScout ? 0x2b633c : 0x5e402b, mob.flashMaterials);
+  const pants = mkLambert(0x2f2924, mob.flashMaterials);
+  const boots = mkLambert(0x1f1916, mob.flashMaterials);
+  const hatMat = mkLambert(isScout ? 0x1e4d2b : 0x452b1a, mob.flashMaterials);
+  const trimMat = mkLambert(isScout ? 0x84cc16 : 0xeab308, mob.flashMaterials);
+
+  // Torso (multi-material: front has apron/belt texture)
+  const torsoMats = [robePlain, robePlain, robePlain, robePlain, robeMat, robePlain];
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.72, 0.3), torsoMats);
   torso.position.set(0, 1.02, 0);
   mob.root.add(torso);
 
+  // Head + 3D Villager Nose + Hat/Hood
   const headPivot = new THREE.Group();
-  headPivot.position.set(0, 1.38, 0);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), skin);
-  head.position.set(0, 0.2, 0);
-  const hat = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, 0.44), hair);
-  hat.position.set(0, 0.38, 0);
-  headPivot.add(head, hat);
+  headPivot.position.set(0, 1.4, 0);
+  const headMats = [skin, skin, hatMat, skin, faceMat, hatMat];
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.48, 0.44), headMats);
+  head.position.set(0, 0.24, 0);
+
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.17, 0.12), skin);
+  nose.position.set(0, 0.16, 0.26);
+
+  const hatCrown = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.48), hatMat);
+  hatCrown.position.set(0, 0.46, 0);
+  const hatBand = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.5), trimMat);
+  hatBand.position.set(0, 0.4, 0);
+  headPivot.add(head, nose, hatCrown, hatBand);
   mob.root.add(headPivot);
 
+  // Legs + Boots
   mob.legs = [];
-  const legGeo = new THREE.BoxGeometry(0.19, 0.68, 0.2);
+  const legGeo = new THREE.BoxGeometry(0.21, 0.54, 0.22);
+  const bootGeo = new THREE.BoxGeometry(0.22, 0.14, 0.25);
   for (const lx of [-0.12, 0.12]) {
     const pivot = new THREE.Group();
     pivot.position.set(lx, 0.68, 0);
     const leg = new THREE.Mesh(legGeo, pants);
-    leg.position.set(0, -0.34, 0);
-    pivot.add(leg);
+    leg.position.set(0, -0.27, 0);
+    const boot = new THREE.Mesh(bootGeo, boots);
+    boot.position.set(0, -0.61, 0.015);
+    pivot.add(leg, boot);
     mob.root.add(pivot);
     mob.legs.push(pivot);
   }
 
+  // Folded Villager Arms (angled slightly forward with cuffs & hands)
   mob.arms = [];
-  const armGeo = new THREE.BoxGeometry(0.16, 0.62, 0.18);
-  for (const ax of [-0.32, 0.32]) {
+  const armGeo = new THREE.BoxGeometry(0.17, 0.52, 0.18);
+  const cuffGeo = new THREE.BoxGeometry(0.18, 0.1, 0.19);
+  for (const ax of [-0.33, 0.33]) {
     const pivot = new THREE.Group();
-    pivot.position.set(ax, 1.32, 0);
-    const arm = new THREE.Mesh(armGeo, tunic);
-    arm.position.set(0, -0.28, 0);
-    pivot.add(arm);
+    pivot.position.set(ax, 1.3, 0);
+    pivot.rotation.x = -0.55;
+    const arm = new THREE.Mesh(armGeo, robePlain);
+    arm.position.set(0, -0.24, 0);
+    const cuff = new THREE.Mesh(cuffGeo, skin);
+    cuff.position.set(0, -0.48, 0);
+    pivot.add(arm, cuff);
     mob.root.add(pivot);
     mob.arms.push(pivot);
   }
+  const foldedHands = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.18), robePlain);
+  foldedHands.position.set(0, 0.96, 0.24);
+  mob.root.add(foldedHands);
+
   mob.headPivot = headPivot;
 }
 

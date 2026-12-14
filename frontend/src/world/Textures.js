@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export const TILE_SIZE = 16;
-export const ATLAS_GRID = 7;
+export const ATLAS_GRID = 8;
 export const ATLAS_SIZE = TILE_SIZE * ATLAS_GRID;
 
 /** [gridX, gridY] inside the 6x6 atlas */
@@ -43,7 +43,29 @@ export const TILES = {
   crafting_table_side: [4, 5],
   bed_top_pillow:      [5, 5],
   bed_top_blanket:     [0, 6],
-  bed_side:            [1, 6]
+  bed_side:            [1, 6],
+  bricks:              [2, 6],
+  stone_bricks:        [3, 6],
+  mossy_cobble:        [4, 6],
+  gravel:              [5, 6],
+  clay:                [6, 6],
+  sandstone:           [7, 6],
+  obsidian:            [0, 7],
+  glowstone:           [1, 7],
+  bookshelf:           [2, 7],
+  furnace_front:       [3, 7],
+  furnace_side:        [4, 7],
+  chest_front:         [5, 7],
+  chest_side:          [6, 7],
+  tnt_side:            [7, 7],
+  tnt_top:             [6, 0],
+  redstone_wire_off:   [6, 1],
+  redstone_wire_on:    [6, 2],
+  lever_off:           [6, 3],
+  lever_on:            [6, 4],
+  redstone_lamp_off:   [6, 5],
+  redstone_lamp_on:    [7, 0],
+  programmable_block:  [7, 1]
 };
 
 /* ------------------------------------------------------------------ */
@@ -559,6 +581,261 @@ function paintTile(ctx, name, gx, gy, rng) {
           } else {
             px(x, y, 68 + v, 46 + v, 26 + v * 0.5);
           }
+        }
+      }
+      break;
+    }
+    case 'bricks': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const row = y >> 2;
+          const mortar = y % 4 === 0 || ((x + (row % 2) * 4) % 8 === 0);
+          const v = (R() - 0.5) * 16;
+          if (mortar) px(x, y, 192 + v, 186 + v, 176 + v);
+          else px(x, y, 158 + v, 76 + v * 0.7, 58 + v * 0.6);
+        }
+      }
+      break;
+    }
+    case 'stone_bricks': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const row = y >> 3;
+          const seam = y % 8 === 0 || ((x + row * 8) % 16 === 0);
+          const v = (R() - 0.5) * 16;
+          if (seam) px(x, y, 86 + v, 88 + v, 92 + v);
+          else px(x, y, 128 + v, 130 + v, 134 + v);
+        }
+      }
+      break;
+    }
+    case 'mossy_cobble': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 24;
+          const moss = R() < 0.34;
+          if (moss) px(x, y, 68 + v, 122 + v, 56 + v);
+          else px(x, y, 118 + v, 120 + v, 124 + v);
+        }
+      }
+      break;
+    }
+    case 'gravel': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 42;
+          px(x, y, 130 + v, 126 + v, 122 + v);
+        }
+      }
+      break;
+    }
+    case 'clay': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 16;
+          px(x, y, 158 + v, 166 + v, 180 + v);
+        }
+      }
+      break;
+    }
+    case 'sandstone': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 14;
+          const band = y === 3 || y === 11 ? -14 : 0;
+          px(x, y, 218 + v + band, 198 + v + band, 146 + v + band);
+        }
+      }
+      break;
+    }
+    case 'obsidian': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 18;
+          const glint = R() < 0.14 ? 26 : 0;
+          px(x, y, 24 + v + glint, 18 + v + glint * 0.5, 40 + v + glint * 1.4);
+        }
+      }
+      break;
+    }
+    case 'glowstone': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 28;
+          const bright = R() < 0.35 ? 30 : 0;
+          px(x, y, 215 + v + bright, 178 + v + bright, 82 + v);
+        }
+      }
+      break;
+    }
+    case 'bookshelf': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          if (y <= 1 || y >= 14 || y === 7 || y === 8) {
+            px(x, y, 162 + v, 128 + v, 82 + v);
+          } else {
+            const book = (x * 3 + (y > 8 ? 5 : 0)) % 4;
+            if (book === 0) px(x, y, 154 + v, 48 + v, 48 + v);
+            else if (book === 1) px(x, y, 52 + v, 118 + v, 68 + v);
+            else if (book === 2) px(x, y, 54 + v, 88 + v, 152 + v);
+            else px(x, y, 184 + v, 156 + v, 74 + v);
+          }
+        }
+      }
+      break;
+    }
+    case 'furnace_front': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 16;
+          if (x >= 3 && x <= 12 && y >= 9 && y <= 13) {
+            px(x, y, 36 + v, 32 + v, 32 + v);
+          } else if (x >= 4 && x <= 11 && y >= 3 && y <= 6) {
+            px(x, y, 48 + v, 48 + v, 52 + v);
+          } else {
+            px(x, y, 126 + v, 128 + v, 132 + v);
+          }
+        }
+      }
+      break;
+    }
+    case 'furnace_side': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 18;
+          px(x, y, 122 + v, 124 + v, 128 + v);
+        }
+      }
+      break;
+    }
+    case 'chest_front': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          if (x === 0 || x === 15 || y === 0 || y === 15) px(x, y, 92 + v, 60 + v, 28 + v);
+          else if (x >= 6 && x <= 9 && y >= 5 && y <= 8) px(x, y, 224 + v, 198 + v, 86 + v);
+          else if (y === 5) px(x, y, 72 + v, 46 + v, 22 + v);
+          else px(x, y, 156 + v, 108 + v, 54 + v);
+        }
+      }
+      break;
+    }
+    case 'chest_side': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          if (x === 0 || x === 15 || y === 0 || y === 15) px(x, y, 92 + v, 60 + v, 28 + v);
+          else if (y === 5) px(x, y, 72 + v, 46 + v, 22 + v);
+          else px(x, y, 156 + v, 108 + v, 54 + v);
+        }
+      }
+      break;
+    }
+    case 'tnt_side': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 14;
+          if (y >= 5 && y <= 10) {
+            const letter =
+              (y >= 6 && y <= 9 && ((x === 3 || (y === 6 && x >= 2 && x <= 4)) ||
+              (x === 6 || x === 9 || (x === 7 && y === 7) || (x === 8 && y === 8)) ||
+              (x === 12 || (y === 6 && x >= 11 && x <= 13))));
+            if (letter) px(x, y, 24, 24, 28);
+            else px(x, y, 238 + v * 0.4, 238 + v * 0.4, 234 + v * 0.4);
+          } else {
+            const stripe = x % 2 === 0 ? 10 : -10;
+            px(x, y, 196 + v + stripe, 42 + v * 0.5, 34 + v * 0.5);
+          }
+        }
+      }
+      break;
+    }
+    case 'tnt_top': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 16;
+          if (x >= 6 && x <= 9 && y >= 6 && y <= 9) px(x, y, 42, 42, 46);
+          else px(x, y, 178 + v, 56 + v, 44 + v);
+        }
+      }
+      break;
+    }
+    case 'redstone_wire_off': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          const cross = (x >= 6 && x <= 9) || (y >= 6 && y <= 9);
+          if (cross) px(x, y, 112 + v, 18, 18);
+          else px(x, y, 64 + v, 62 + v, 66 + v);
+        }
+      }
+      break;
+    }
+    case 'redstone_wire_on': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          const cross = (x >= 6 && x <= 9) || (y >= 6 && y <= 9);
+          if (cross) px(x, y, 250, 48 + v, 36);
+          else px(x, y, 72 + v, 58 + v, 60 + v);
+        }
+      }
+      break;
+    }
+    case 'lever_off': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 14;
+          if (x >= 6 && x <= 9 && y >= 4 && y <= 11) px(x, y, 146 + v, 102 + v, 58 + v);
+          else px(x, y, 114 + v, 116 + v, 120 + v);
+        }
+      }
+      break;
+    }
+    case 'lever_on': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 14;
+          if (x >= 6 && x <= 9 && y >= 3 && y <= 10) px(x, y, 238, 62, 42);
+          else px(x, y, 114 + v, 116 + v, 120 + v);
+        }
+      }
+      break;
+    }
+    case 'redstone_lamp_off': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          const border = x === 0 || x === 15 || y === 0 || y === 15 || (x === y) || (x + y === 15);
+          if (border) px(x, y, 78 + v, 52 + v, 36 + v);
+          else px(x, y, 128 + v, 92 + v, 54 + v);
+        }
+      }
+      break;
+    }
+    case 'redstone_lamp_on': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          const border = x === 0 || x === 15 || y === 0 || y === 15;
+          if (border) px(x, y, 142 + v, 98 + v, 44 + v);
+          else px(x, y, 255, 224 + v * 0.5, 128 + v);
+        }
+      }
+      break;
+    }
+    case 'programmable_block': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 10;
+          const frame = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+          const circuit = (x === 4 || x === 11 || y === 4 || y === 11) && x >= 3 && x <= 12 && y >= 3 && y <= 12;
+          const core = x >= 6 && x <= 9 && y >= 6 && y <= 9;
+          if (frame) px(x, y, 52 + v, 58 + v, 68 + v);
+          else if (core) px(x, y, 56, 218, 245);
+          else if (circuit) px(x, y, 240, 168, 48);
+          else px(x, y, 30 + v, 36 + v, 46 + v);
         }
       }
       break;

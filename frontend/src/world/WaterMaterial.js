@@ -44,6 +44,8 @@ const WATER_FRAGMENT_UNIFORMS = /* glsl */ `
   uniform vec3  uHighlight;
   uniform float uOpacity;
   uniform float uDeepOpacity;
+  uniform float uWorleyFadeDist;
+  uniform float uWorleyMaxDist;
 
   uniform vec2  uRippleCenters[8];
   uniform float uRippleTimes[8];
@@ -134,21 +136,27 @@ const WATER_FRAGMENT_COLOR = /* glsl */ `
     _wCoord = vWaterWorldPos.xy;
   }
 
-  vec2 _noiseUV   = _wCoord * uNoiseScale + vec2(uTime * uNoiseFlowSpeed, 0.0);
-  float _noiseFac = _wFbm(_noiseUV);
-  vec2 _distort   = vec2(_noiseFac - 0.5) * uDistortAmount;
+  float _camDist = length(vWaterWorldPos - cameraPosition);
+  float _t = 0.0;
+  if (_camDist < uWorleyMaxDist) {
+    vec2 _noiseUV   = _wCoord * uNoiseScale + vec2(uTime * uNoiseFlowSpeed, 0.0);
+    float _noiseFac = _wFbm(_noiseUV);
+    vec2 _distort   = vec2(_noiseFac - 0.5) * uDistortAmount;
 
-  vec2 _wUV = _wCoord * uScale + vec2(uFlowX, uFlowZ) * uTime + _distort;
+    vec2 _wUV = _wCoord * uScale + vec2(uFlowX, uFlowZ) * uTime + _distort;
 
-  float _f1   = _wVoronoiF1(_wUV);
-  float _sf1  = _wVoronoiSF1(_wUV);
-  float _edge = _f1 - _sf1;
+    float _f1   = _wVoronoiF1(_wUV);
+    float _sf1  = _wVoronoiSF1(_wUV);
+    float _edge = _f1 - _sf1;
 
-  float _t = smoothstep(
-    uEdgeThreshold - uEdgeSoftness,
-    uEdgeThreshold + uEdgeSoftness,
-    _edge
-  );
+    _t = smoothstep(
+      uEdgeThreshold - uEdgeSoftness,
+      uEdgeThreshold + uEdgeSoftness,
+      _edge
+    );
+    float _worleyFade = 1.0 - smoothstep(uWorleyFadeDist, uWorleyMaxDist, _camDist);
+    _t *= _worleyFade;
+  }
 
   float _safeMP = max(uMidPos, 1e-4);
   float _seg0   = clamp(_t / _safeMP, 0.0, 1.0);
@@ -204,6 +212,8 @@ export function createWaterUniforms() {
     uHighlight: { value: new THREE.Color('#ffffff') },
     uOpacity: { value: 0.92 },
     uDeepOpacity: { value: 0.52 },
+    uWorleyFadeDist: { value: 24.0 },
+    uWorleyMaxDist: { value: 36.0 },
 
     uRippleCenters: { value: Array.from({ length: 8 }, () => new THREE.Vector2()) },
     uRippleTimes: { value: new Array(8).fill(-100) },
