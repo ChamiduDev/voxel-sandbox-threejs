@@ -1106,9 +1106,10 @@ export class MapRoom {
     return true;
   }
 
-  private updateRedstoneNetwork(startX: number, startY: number, startZ: number): void {
-    if (this._updatingRedstone) return;
+  private updateRedstoneNetwork(startX: number, startY: number, startZ: number, depth = 0): void {
+    if (this._updatingRedstone || depth > 8) return;
     this._updatingRedstone = true;
+    const changedGates: Array<[number, number, number]> = [];
     try {
       const sources: Array<[number, number, number, number]> = [];
       const scanned = new Set<string>();
@@ -1136,6 +1137,7 @@ export class MapRoom {
       }
 
       const powerMap = new Map<string, number>();
+      const gateInputPowered = new Set<string>();
       const bfsQ: Array<[number, number, number, number]> = [];
       for (const [sx, sy, sz, p] of sources) {
         powerMap.set(`${sx},${sy},${sz}`, p);
@@ -1152,6 +1154,9 @@ export class MapRoom {
           const nb = this.getBlockAt(nx, ny, nz);
           if (!this.isRedstoneConductive(nb)) continue;
           if (!this.canWireConnect(cx, cy, cz, cb, nx, ny, nz, nb)) continue;
+          if (nb === PROGRAMMABLE_BLOCK) {
+            gateInputPowered.add(nk);
+          }
           const nextP = p - 1;
           if ((powerMap.get(nk) || 0) < nextP) {
             powerMap.set(nk, nextP);
@@ -1159,8 +1164,7 @@ export class MapRoom {
               nb === REDSTONE_WIRE ||
               nb === REDSTONE_WIRE_ON ||
               nb === LEVER_ON ||
-              nb === LEVER_OFF ||
-              nb === PROGRAMMABLE_BLOCK
+              nb === LEVER_OFF
             ) {
               bfsQ.push([nx, ny, nz, nextP]);
             }
@@ -1185,10 +1189,12 @@ export class MapRoom {
         } else if (b === PROGRAMMABLE_BLOCK) {
           const cfg = this.programmableBlocks.get(key);
           if (cfg && cfg.mode === 'gate') {
-            const nextOut = cfg.gateType === 'NOT' ? !powered : powered;
+            const hasExtInput = gateInputPowered.has(key);
+            const nextOut = cfg.gateType === 'NOT' ? !hasExtInput : hasExtInput;
             if (cfg.outputOn !== nextOut) {
               cfg.outputOn = nextOut;
               this.dirty = true;
+              changedGates.push([bx, by, bz]);
             }
           }
         }
@@ -1201,6 +1207,9 @@ export class MapRoom {
       }
     } finally {
       this._updatingRedstone = false;
+    }
+    for (const [gx, gy, gz] of changedGates) {
+      this.updateRedstoneNetwork(gx, gy, gz, depth + 1);
     }
   }
 

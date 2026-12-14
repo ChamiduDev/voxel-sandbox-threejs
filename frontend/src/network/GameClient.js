@@ -649,9 +649,6 @@ export class GameClient {
         this.world.blockColors.clear();
         for (const [k, colorIdx] of msg.blockColors) {
           this.world.blockColors.set(k, colorIdx);
-          const [bx, by, bz] = k.split(',').map(Number);
-          const b = this.world.getBlock(bx, by, bz);
-          this.world.syncLampVisual?.(bx, by, bz, b);
         }
       }
       if (Array.isArray(msg.programmableBlocks) && this.world?.programmableConfigs) {
@@ -704,7 +701,7 @@ export class GameClient {
               this.world.doorLocks?.delete(`${bc.x},${bc.y},${bc.z}`);
             }
             if (this.world.getBlock(bc.x, bc.y, bc.z) !== bc.type) {
-              this.world.setBlock(bc.x, bc.y, bc.z, bc.type, true);
+              this.world.setBlock(bc.x, bc.y, bc.z, bc.type, false);
             }
           }
         } finally {

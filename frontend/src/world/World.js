@@ -518,9 +518,9 @@ export class World {
           if (this.onWireAxisChange) this.onWireAxisChange(x, y, z, this.lastWireAxis);
         } else if (type === AIR) {
           this.wireAxes.delete(`${x},${y},${z}`);
+          this.blockColors.delete(`${x},${y},${z}`);
           this.programmableConfigs.delete(`${x},${y},${z}`);
         }
-        this.triggerRedstoneAround(x, y, z, type);
       }
       return true;
     }
@@ -548,13 +548,15 @@ export class World {
     if (lz === 0) this.markDirty(cx, cz - 1);
     if (lz === 15) this.markDirty(cx, cz + 1);
 
-    // Trigger downhill water flow simulation in singleplayer
+    // Trigger downhill water flow & redstone simulation in singleplayer
     this.syncLampVisual(x, y, z, type);
     if (recordMod && !this._updatingRedstone) {
       if (type === REDSTONE_WIRE) {
         this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
       } else if (type === AIR) {
         this.wireAxes.delete(`${x},${y},${z}`);
+        this.blockColors.delete(`${x},${y},${z}`);
+        this.programmableConfigs.delete(`${x},${y},${z}`);
       }
       this.triggerRedstoneAround(x, y, z, type);
     }
@@ -707,7 +709,6 @@ export class World {
         existing.material.dispose();
         this.lampGlowMeshes.delete(key);
       }
-      if (type === AIR) this.blockColors.delete(key);
       return;
     }
     const colorEntry = this.getLampColor(x, y, z);
@@ -779,12 +780,14 @@ export class World {
     this.triggerExplosionEffects(cx, cy, cz, radius);
   }
 
-  updateRedstoneNetwork(startX, startY, startZ) {
-    if (this._updatingRedstone) return;
+  updateRedstoneNetwork(startX, startY, startZ, depth = 0) {
+    if (this.streamingMode) return;
+    if (this._updatingRedstone || depth > 8) return;
     this._updatingRedstone = true;
+    const changedGates = [];
     try {
-      const minY = this.streamingMode ? MIN_Y : 0;
-      const maxY = this.streamingMode ? MAX_Y - 1 : WORLD_HEIGHT - 1;
+      const minY = 0;
+      const maxY = WORLD_HEIGHT - 1;
       const sources = [];
       const scanned = new Set();
       const scanQ = [[startX, startY, startZ]];
@@ -811,6 +814,7 @@ export class World {
       }
 
       const powerMap = new Map();
+      const gateInputPowered = new Set();
       const bfsQ = [];
       for (const [sx, sy, sz, p] of sources) {
         powerMap.set(`${sx},${sy},${sz}`, p);
@@ -827,6 +831,9 @@ export class World {
           const nb = this.getBlock(nx, ny, nz);
           if (!isRedstoneConductive(nb)) continue;
           if (!this.canWireConnect(cx, cy, cz, cb, nx, ny, nz, nb)) continue;
+          if (nb === PROGRAMMABLE_BLOCK) {
+            gateInputPowered.add(nk);
+          }
           const nextP = p - 1;
           if ((powerMap.get(nk) || 0) < nextP) {
             powerMap.set(nk, nextP);
@@ -834,8 +841,7 @@ export class World {
               nb === REDSTONE_WIRE ||
               nb === REDSTONE_WIRE_ON ||
               nb === LEVER_ON ||
-              nb === LEVER_OFF ||
-              nb === PROGRAMMABLE_BLOCK
+              nb === LEVER_OFF
             ) {
               bfsQ.push([nx, ny, nz, nextP]);
             }
@@ -855,16 +861,20 @@ export class World {
         else if (b === PROGRAMMABLE_BLOCK) {
           const cfg = this.programmableConfigs.get(key);
           if (cfg && cfg.mode === 'gate') {
-            const nextOut = cfg.gateType === 'NOT' ? !powered : powered;
+            const hasExtInput = gateInputPowered.has(key);
+            const nextOut = cfg.gateType === 'NOT' ? !hasExtInput : hasExtInput;
             if (cfg.outputOn !== nextOut) {
               cfg.outputOn = nextOut;
-              setTimeout(() => this.updateRedstoneNetwork(bx, by, bz), 30);
+              changedGates.push([bx, by, bz]);
             }
           }
         }
       }
     } finally {
       this._updatingRedstone = false;
+    }
+    for (const [gx, gy, gz] of changedGates) {
+      this.updateRedstoneNetwork(gx, gy, gz, depth + 1);
     }
   }
 
@@ -995,12 +1005,41 @@ export class World {
     if (typeof data.seed === 'number' && (data.seed | 0) !== this.seed) {
       this.reset(data.seed | 0);
     }
-    if (Array.isArray(data.blocks)) {
-      for (const entry of data.blocks) {
-        if (!Array.isArray(entry) || entry.length < 4) continue;
-        const [x, y, z, type] = entry;
-        this.setBlock(x, y, z, type, true);
+    this.wireAxes.clear();
+    if (Array.isArray(data.wireAxes)) {
+      for (const [key, axis] of data.wireAxes) {
+        if (typeof key === 'string' && (axis === 'x' || axis === 'y' || axis === 'z')) {
+          this.wireAxes.set(key, axis);
+        }
       }
+    }
+    this.blockColors.clear();
+    if (Array.isArray(data.blockColors)) {
+      for (const [key, colorIdx] of data.blockColors) {
+        if (typeof key === 'string' && typeof colorIdx === 'number') {
+          this.blockColors.set(key, colorIdx);
+        }
+      }
+    }
+    this.programmableConfigs.clear();
+    if (Array.isArray(data.programmableConfigs)) {
+      for (const [key, cfg] of data.programmableConfigs) {
+        if (typeof key === 'string' && cfg && typeof cfg === 'object') {
+          this.programmableConfigs.set(key, cfg);
+        }
+      }
+    }
+    this._updatingRedstone = true;
+    try {
+      if (Array.isArray(data.blocks)) {
+        for (const entry of data.blocks) {
+          if (!Array.isArray(entry) || entry.length < 4) continue;
+          const [x, y, z, type] = entry;
+          this.setBlock(x, y, z, type, true);
+        }
+      }
+    } finally {
+      this._updatingRedstone = false;
     }
     this.berryTimers.clear();
     if (Array.isArray(data.berryTimers)) {
@@ -1041,32 +1080,6 @@ export class World {
       for (const [key, partner] of data.craftingTableLinks) {
         if (typeof key === 'string' && typeof partner === 'string') {
           this.craftingTableLinks.set(key, partner);
-        }
-      }
-    }
-    this.wireAxes.clear();
-    if (Array.isArray(data.wireAxes)) {
-      for (const [key, axis] of data.wireAxes) {
-        if (typeof key === 'string' && (axis === 'x' || axis === 'y' || axis === 'z')) {
-          this.wireAxes.set(key, axis);
-        }
-      }
-    }
-    this.blockColors.clear();
-    if (Array.isArray(data.blockColors)) {
-      for (const [key, colorIdx] of data.blockColors) {
-        if (typeof key === 'string' && typeof colorIdx === 'number') {
-          this.blockColors.set(key, colorIdx);
-          const [bx, by, bz] = key.split(',').map(Number);
-          this.syncLampVisual(bx, by, bz, this.getBlock(bx, by, bz));
-        }
-      }
-    }
-    this.programmableConfigs.clear();
-    if (Array.isArray(data.programmableConfigs)) {
-      for (const [key, cfg] of data.programmableConfigs) {
-        if (typeof key === 'string' && cfg && typeof cfg === 'object') {
-          this.programmableConfigs.set(key, cfg);
         }
       }
     }
