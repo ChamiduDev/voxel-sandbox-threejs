@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLOCK_DEFS } from '../world/World.js';
+import { BLOCK_DEFS, CRAFTING_TABLE, BED_BODY } from '../world/World.js';
 import { createFoodTexture } from '../world/Textures.js';
 import {
   TOOL_PICKAXE,
@@ -9,6 +9,8 @@ import {
   ITEM_STICK,
   ITEM_TORCH,
   ITEM_DOOR,
+  ITEM_CRAFTING_TABLE,
+  ITEM_BED,
   isFood,
   isTool
 } from '../items/Items.js';
@@ -166,6 +168,8 @@ export class ItemMeshBuilder {
     if (item === ITEM_TORCH) return this.buildTorchMesh();
     if (item === ITEM_STICK) return this.buildStickMesh();
     if (item === ITEM_DOOR) return this.buildDoorMesh();
+    if (item === ITEM_CRAFTING_TABLE) return this.buildBlockMesh(CRAFTING_TABLE);
+    if (item === ITEM_BED) return this.buildBlockMesh(BED_BODY);
     if (isFood(item)) return this.buildFoodMesh(item);
     if (typeof item === 'number' && BLOCK_DEFS[item]) return this.buildBlockMesh(item);
     return null;

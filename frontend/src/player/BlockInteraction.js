@@ -21,7 +21,12 @@ import {
   DOOR_TOP,
   DOOR_BOTTOM_OPEN,
   DOOR_TOP_OPEN,
+  CRAFTING_TABLE,
+  BED_PILLOW,
+  BED_BODY,
   isDoorBlock,
+  isBedBlock,
+  isCraftingTableBlock,
   BLOCK_DEFS
 } from '../world/World.js';
 import { createCrackTexture } from '../world/Textures.js';
@@ -32,6 +37,8 @@ import {
   TOOL_STONE_HOE,
   ITEM_TORCH,
   ITEM_DOOR,
+  ITEM_CRAFTING_TABLE,
+  ITEM_BED,
   FOOD_APPLE,
   FOOD_BERRIES,
   FOOD_DEFS,
@@ -504,7 +511,92 @@ export class BlockInteraction {
     return true;
   }
 
+  getBedUnderOrTargeted() {
+    if (this.target && isBedBlock(this.target.type)) {
+      return this.world.getBedAt(this.target.x, this.target.y, this.target.z);
+    }
+    const px = Math.floor(this.player.position.x);
+    const pyBelow = Math.floor(this.player.position.y - 0.15);
+    const pyAt = Math.floor(this.player.position.y);
+    for (const cy of [pyBelow, pyAt]) {
+      const b = this.world.getBlock(px, cy, Math.floor(this.player.position.z));
+      if (isBedBlock(b)) {
+        const bed = this.world.getBedAt(px, cy, Math.floor(this.player.position.z));
+        if (bed) return bed;
+      }
+    }
+    return null;
+  }
+
+  canBreakBed(x, y, z) {
+    const bed = this.world.getBedAt(x, y, z);
+    if (!bed) return true;
+    return bed.originalOwnerId === this.playerId;
+  }
+
+  canUseBed(bed) {
+    if (!bed) return false;
+    return bed.originalOwnerId === this.playerId || (Array.isArray(bed.owners) && bed.owners.includes(this.playerId));
+  }
+
+  isTargetingCraftingTable() {
+    return Boolean(this.target && isCraftingTableBlock(this.target.type));
+  }
+
+  getCardinalAxes() {
+    const yaw = this.player.yaw || 0;
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+    if (Math.abs(sin) >= Math.abs(cos)) {
+      const fx = sin >= 0 ? -1 : 1;
+      return { fx, fz: 0, rx: 0, rz: fx };
+    }
+    const fz = cos >= 0 ? -1 : 1;
+    return { fx: 0, fz, rx: -fz, rz: 0 };
+  }
+
+  playerOverlapsCell(cx, cy, cz) {
+    const hw = this.player.width / 2;
+    const pMinX = this.player.position.x - hw;
+    const pMaxX = this.player.position.x + hw;
+    const pMinY = this.player.position.y;
+    const pMaxY = this.player.position.y + this.player.height;
+    const pMinZ = this.player.position.z - hw;
+    const pMaxZ = this.player.position.z + hw;
+    return (
+      pMaxX > cx && pMinX < cx + 1 &&
+      pMaxY > cy && pMinY < cy + 1 &&
+      pMaxZ > cz && pMinZ < cz + 1
+    );
+  }
+
   getInteractionPrompt(nearestNpc = null) {
+    if (this.target && isCraftingTableBlock(this.target.type)) {
+      return {
+        badge: 'CRAFTING TABLE',
+        badgeClass: 'unlocked',
+        lines: ['[E / Right-Click] Open Crafting Table']
+      };
+    }
+    const bed = this.getBedUnderOrTargeted();
+    if (bed) {
+      const isOrig = bed.originalOwnerId === this.playerId;
+      const canUse = this.canUseBed(bed);
+      const lines = [];
+      if (canUse) {
+        lines.push(`[E] Open Telepad "${bed.name}"`);
+      } else {
+        lines.push(`Telepad "${bed.name}" — Ask ${bed.originalOwnerName} for access`);
+      }
+      if (!isOrig && this.target && isBedBlock(this.target.type)) {
+        lines.push(`Only ${bed.originalOwnerName} can destroy this bed`);
+      }
+      return {
+        badge: isOrig ? 'YOUR TELEPAD' : canUse ? 'SHARED TELEPAD' : 'LOCKED TELEPAD',
+        badgeClass: canUse ? 'unlocked' : 'locked',
+        lines
+      };
+    }
     if (this.target && isDoorBlock(this.target.type)) {
       const t = this.target;
       const locked = this.isDoorLocked(t.x, t.y, t.z);
@@ -547,6 +639,16 @@ export class BlockInteraction {
       if (now - this._lastDoorToastAt > 1500) {
         this._lastDoorToastAt = now;
         this.hud.showToast('Only the door owner or server owner can break this door!', 2.0);
+      }
+      return;
+    }
+
+    if (isBedBlock(this.target.type) && !this.canBreakBed(this.target.x, this.target.y, this.target.z)) {
+      this.resetMining();
+      const now = performance.now();
+      if (now - this._lastDoorToastAt > 1500) {
+        this._lastDoorToastAt = now;
+        this.hud.showToast('Only the original owner can destroy this bed!', 2.0);
       }
       return;
     }
@@ -623,6 +725,52 @@ export class BlockInteraction {
       return;
     }
 
+    if (isCraftingTableBlock(t.type)) {
+      const key = `${t.x},${t.y},${t.z}`;
+      let partnerKey = this.world.craftingTableLinks?.get(key);
+      if (!partnerKey) {
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (isCraftingTableBlock(this.world.getBlock(t.x + dx, t.y, t.z + dz))) {
+            partnerKey = `${t.x + dx},${t.y},${t.z + dz}`;
+            break;
+          }
+        }
+      }
+      this.world.setBlock(t.x, t.y, t.z, AIR);
+      this.world.craftingTableLinks?.delete(key);
+      if (partnerKey) {
+        const [px, py, pz] = partnerKey.split(',').map(Number);
+        if (isCraftingTableBlock(this.world.getBlock(px, py, pz))) {
+          this.world.setBlock(px, py, pz, AIR);
+        }
+        this.world.craftingTableLinks?.delete(partnerKey);
+      }
+      this.hud.addItem(ITEM_CRAFTING_TABLE, 1);
+      this.particles.spawn(t.x, t.y + 0.5, t.z, def.color, 14);
+      if (this.onStateChange) this.onStateChange();
+      return;
+    }
+
+    if (isBedBlock(t.type)) {
+      if (!this.canBreakBed(t.x, t.y, t.z)) return;
+      const bed = this.world.getBedAt(t.x, t.y, t.z);
+      if (bed) {
+        for (const [cx, cy, cz] of bed.cells) {
+          this.world.setBlock(cx, cy, cz, AIR);
+        }
+        this.world.deleteBedRecord(bed.id);
+        if (this.gameClient && typeof this.gameClient.sendBedDelete === 'function') {
+          this.gameClient.sendBedDelete(bed.id);
+        }
+      } else {
+        this.world.setBlock(t.x, t.y, t.z, AIR);
+      }
+      this.hud.addItem(ITEM_BED, 1);
+      this.particles.spawn(t.x, t.y + 0.5, t.z, def.color, 16);
+      if (this.onStateChange) this.onStateChange();
+      return;
+    }
+
     this.world.setBlock(t.x, t.y, t.z, AIR);
 
     // Pop any torches attached to this block back into inventory
@@ -680,6 +828,14 @@ export class BlockInteraction {
     // 1b. Toggle door open/closed on right-click
     if (this.target && isDoorBlock(this.target.type)) {
       this.toggleDoorOpenAtTarget();
+      return;
+    }
+
+    // 1c. Open Crafting Table on right-click
+    if (this.target && isCraftingTableBlock(this.target.type)) {
+      if (typeof this.onOpenCraftingTable === 'function') {
+        this.onOpenCraftingTable();
+      }
       return;
     }
 
@@ -743,6 +899,96 @@ export class BlockInteraction {
       this.world.setBlock(px, py + 1, pz, DOOR_TOP);
       this.hud.addItem(ITEM_DOOR, -1);
       this.particles.spawn(px, py + 0.8, pz, BLOCK_DEFS[DOOR_BOTTOM].color, 10, 0.25, 0.45, 0.5);
+      this.player.swing();
+      if (this.onStateChange) this.onStateChange();
+      return;
+    }
+
+    // 3c. Place 2x1x1 Crafting Table
+    if (selected === ITEM_CRAFTING_TABLE) {
+      if (!this.hud.hasItem(ITEM_CRAFTING_TABLE)) return;
+      if (t.nx === 0 && t.ny === 0 && t.nz === 0) return;
+      const px = t.x + t.nx;
+      const py = t.y + t.ny;
+      const pz = t.z + t.nz;
+      const { rx, rz } = this.getCardinalAxes();
+      const cells = [
+        [px, py, pz],
+        [px + rx, py, pz + rz]
+      ];
+      for (const [cx, cy, cz] of cells) {
+        const b = this.world.getBlock(cx, cy, cz);
+        if (b !== AIR && b !== WATER) return;
+        if (this.torchManager && this.torchManager.hasTorchAt(cx, cy, cz)) return;
+        if (this.playerOverlapsCell(cx, cy, cz)) return;
+      }
+      const k1 = `${cells[0][0]},${cells[0][1]},${cells[0][2]}`;
+      const k2 = `${cells[1][0]},${cells[1][1]},${cells[1][2]}`;
+      this.world.craftingTableLinks?.set(k1, k2);
+      this.world.craftingTableLinks?.set(k2, k1);
+      for (const [cx, cy, cz] of cells) {
+        this.world.setBlock(cx, cy, cz, CRAFTING_TABLE);
+      }
+      this.hud.addItem(ITEM_CRAFTING_TABLE, -1);
+      this.particles.spawn(px, py + 0.5, pz, BLOCK_DEFS[CRAFTING_TABLE].color, 10, 0.25, 0.45, 0.5);
+      this.player.swing();
+      if (this.onStateChange) this.onStateChange();
+      return;
+    }
+
+    // 3d. Place 4x3x1 (w x l x h) Bed Telepad
+    if (selected === ITEM_BED) {
+      if (!this.hud.hasItem(ITEM_BED)) return;
+      if (t.nx === 0 && t.ny === 0 && t.nz === 0) return;
+      const px = t.x + t.nx;
+      const py = t.y + t.ny;
+      const pz = t.z + t.nz;
+      const { fx, fz, rx, rz } = this.getCardinalAxes();
+      const cells = [];
+      let sumX = 0;
+      let sumZ = 0;
+      for (let l = 0; l < 3; l++) {
+        for (let w = -1; w <= 2; w++) {
+          const cx = px + rx * w + fx * l;
+          const cz = pz + rz * w + fz * l;
+          const b = this.world.getBlock(cx, py, cz);
+          if (b !== AIR && b !== WATER) {
+            this.hud.showToast('Need 4×3×1 clear space to place Bed!', 1.8);
+            return;
+          }
+          if (this.torchManager && this.torchManager.hasTorchAt(cx, py, cz)) return;
+          if (this.playerOverlapsCell(cx, py, cz)) {
+            this.hud.showToast('Step back to place 4×3×1 Bed!', 1.8);
+            return;
+          }
+          cells.push([cx, py, cz, l === 2 ? BED_PILLOW : BED_BODY]);
+          sumX += cx;
+          sumZ += cz;
+        }
+      }
+      const bedRecord = {
+        id: `${px},${py},${pz}`,
+        x: px,
+        y: py,
+        z: pz,
+        spawnX: sumX / cells.length + 0.5,
+        spawnY: py + 1,
+        spawnZ: sumZ / cells.length + 0.5,
+        name: `Bed (${px}, ${pz})`,
+        originalOwnerId: this.playerId,
+        originalOwnerName: this.playerName || 'Player',
+        owners: [this.playerId],
+        cells: cells.map(([cx, cy, cz]) => [cx, cy, cz])
+      };
+      this.world.setBedRecord(bedRecord);
+      for (const [cx, cy, cz, type] of cells) {
+        this.world.setBlock(cx, cy, cz, type);
+      }
+      if (this.gameClient && typeof this.gameClient.sendBedUpsert === 'function') {
+        this.gameClient.sendBedUpsert(bedRecord);
+      }
+      this.hud.addItem(ITEM_BED, -1);
+      this.particles.spawn(px, py + 0.5, pz, BLOCK_DEFS[BED_BODY].color, 14, 0.35, 0.5, 0.6);
       this.player.swing();
       if (this.onStateChange) this.onStateChange();
       return;

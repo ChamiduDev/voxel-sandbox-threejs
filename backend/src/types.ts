@@ -31,6 +31,21 @@ export interface MapRecord {
   updated_at: string;
 }
 
+export interface BedTelepadRecord {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  spawnX: number;
+  spawnY: number;
+  spawnZ: number;
+  name: string;
+  originalOwnerId: string;
+  originalOwnerName: string;
+  owners: string[];
+  cells: Array<[number, number, number]>;
+}
+
 export interface MapJsonState {
   version: number;
   savedAt: number;
@@ -45,6 +60,7 @@ export interface MapJsonState {
   torches: Array<{ x: number; y: number; z: number; nx?: number; ny?: number; nz?: number }>;
   doorOwners?: Array<[string, string]>;
   doorLocks?: Array<[string, boolean]>;
+  beds?: BedTelepadRecord[];
   entities?: LiveEntityState[];
   environment: {
     time: number;

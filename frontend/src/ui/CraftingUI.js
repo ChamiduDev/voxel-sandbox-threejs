@@ -29,9 +29,11 @@ export class CraftingUI {
     this.onCraft = onCraft || null;
 
     this.isOpen = false;
+    this.tableMode = false;
     this.activeCategory = 'all';
 
     this.overlayEl = document.getElementById('crafting-overlay');
+    this.titleEl = document.querySelector('#crafting-header h2');
     this.summaryEl = document.getElementById('crafting-summary');
     this.tabsEl = document.getElementById('crafting-tabs');
     this.quickTorchBtn = document.getElementById('quick-torch-btn');
@@ -146,7 +148,7 @@ export class CraftingUI {
 
       const title = document.createElement('div');
       title.className = 'craft-title';
-      title.textContent = recipe.title;
+      title.textContent = recipe.requiresTable ? `${recipe.title} [Table]` : recipe.title;
       info.appendChild(title);
 
       const formula = document.createElement('div');
@@ -309,7 +311,8 @@ export class CraftingUI {
     }
 
     for (const r of this.rows) {
-      const matches = this.activeCategory === 'all' || r.recipe.category === this.activeCategory;
+      const modeAllowed = this.tableMode || !r.recipe.requiresTable;
+      const matches = modeAllowed && (this.activeCategory === 'all' || r.recipe.category === this.activeCategory);
       r.row.style.display = matches ? '' : 'none';
       const ok = this.canCraft(r.recipe);
       const maxC = this.maxCraftCount(r.recipe);
@@ -328,9 +331,16 @@ export class CraftingUI {
     }
   }
 
-  open() {
-    if (this.isOpen) return;
+  open(tableMode = false) {
+    if (this.isOpen && this.tableMode === Boolean(tableMode)) return;
     this.isOpen = true;
+    this.tableMode = Boolean(tableMode);
+    if (this.titleEl) {
+      this.titleEl.textContent = this.tableMode ? 'CRAFTING TABLE' : 'HAND CRAFTING';
+    }
+    if (this.closeBtn) {
+      this.closeBtn.textContent = this.tableMode ? 'CLOSE (ESC)' : 'CLOSE (C)';
+    }
     this.refresh();
     if (this.overlayEl) this.overlayEl.classList.remove('hidden');
     if (this.onOpenChange) this.onOpenChange(true);

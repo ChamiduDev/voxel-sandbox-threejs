@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export const TILE_SIZE = 16;
-export const ATLAS_GRID = 6;
+export const ATLAS_GRID = 7;
 export const ATLAS_SIZE = TILE_SIZE * ATLAS_GRID;
 
 /** [gridX, gridY] inside the 6x6 atlas */
@@ -38,7 +38,12 @@ export const TILES = {
   door_top:         [5, 4],
   door_open:        [0, 5],
   snow:             [1, 5],
-  terracotta:       [2, 5]
+  terracotta:       [2, 5],
+  crafting_table_top:  [3, 5],
+  crafting_table_side: [4, 5],
+  bed_top_pillow:      [5, 5],
+  bed_top_blanket:     [0, 6],
+  bed_side:            [1, 6]
 };
 
 /* ------------------------------------------------------------------ */
@@ -485,6 +490,79 @@ function paintTile(ctx, name, gx, gy, rng) {
       }
       break;
     }
+    case 'crafting_table_top': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const border = x === 0 || x === 15 || y === 0 || y === 15;
+          const grid = !border && (x === 5 || x === 10 || y === 5 || y === 10);
+          const v = (R() - 0.5) * 14;
+          if (border) px(x, y, 110 + v, 74 + v, 42 + v * 0.6);
+          else if (grid) px(x, y, 76 + v, 48 + v, 24 + v * 0.5);
+          else px(x, y, 178 + v, 134 + v, 84 + v * 0.7);
+        }
+      }
+      break;
+    }
+    case 'crafting_table_side': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 16;
+          if (y <= 2) {
+            px(x, y, 122 + v, 82 + v, 46 + v * 0.6);
+          } else if (x === 0 || x === 15 || y === 15) {
+            px(x, y, 96 + v, 64 + v, 34 + v * 0.5);
+          } else if (y >= 5 && y <= 11 && (x === 4 || x === 5 || x === 10 || x === 11)) {
+            px(x, y, 78 + v, 84 + v, 92 + v);
+          } else {
+            px(x, y, 158 + v, 118 + v, 72 + v * 0.7);
+          }
+        }
+      }
+      break;
+    }
+    case 'bed_top_pillow': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 12;
+          const border = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+          const trim = y === 13 || y === 14;
+          if (trim) px(x, y, 72 + v, 178 + v, 210 + v);
+          else if (border) px(x, y, 218 + v, 224 + v, 232 + v);
+          else px(x, y, 242 + v, 246 + v, 252 + v);
+        }
+      }
+      break;
+    }
+    case 'bed_top_blanket': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 14;
+          const edge = x === 0 || x === 15 || y === 15;
+          const rune = (x >= 6 && x <= 9 && y >= 6 && y <= 9);
+          if (rune) px(x, y, 90 + v, 224 + v, 245 + v);
+          else if (edge) px(x, y, 130 + v, 38 + v, 46 + v);
+          else px(x, y, 186 + v, 52 + v, 62 + v);
+        }
+      }
+      break;
+    }
+    case 'bed_side': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 14;
+          if (y <= 5) {
+            px(x, y, 178 + v, 48 + v, 58 + v);
+          } else if (y <= 11) {
+            px(x, y, 138 + v, 96 + v, 54 + v * 0.7);
+          } else if (x <= 2 || x >= 13) {
+            px(x, y, 96 + v, 64 + v, 34 + v * 0.5);
+          } else {
+            px(x, y, 68 + v, 46 + v, 26 + v * 0.5);
+          }
+        }
+      }
+      break;
+    }
     default:
       break;
   }
@@ -804,6 +882,38 @@ export function drawToolIcon(ctx, itemType, size = 32) {
     p(7, 4, '#ffd24d'); p(8, 4, '#ffae1a');
     p(7, 3, '#fff6b8'); p(8, 3, '#ffd24d');
     p(7, 2, '#fffbe0');
+  } else if (itemType === 'crafting_table') {
+    for (let y = 2; y <= 13; y++) {
+      for (let x = 2; x <= 13; x++) {
+        const border = x === 2 || x === 13 || y === 2 || y === 13;
+        const grid = !border && (x === 6 || x === 9 || y === 6 || y === 9);
+        if (border) p(x, y, woodDark);
+        else if (grid) p(x, y, '#4e3116');
+        else if (y <= 4) p(x, y, woodLight);
+        else p(x, y, wood);
+      }
+    }
+  } else if (itemType === 'bed') {
+    // Wooden frame & legs
+    for (let x = 1; x <= 14; x++) p(x, 10, woodDark);
+    for (let y = 11; y <= 13; y++) {
+      p(2, y, woodDark);
+      p(13, y, woodDark);
+    }
+    // Headboard
+    for (let y = 5; y <= 9; y++) p(2, y, wood);
+    // Pillow
+    for (let x = 3; x <= 6; x++) {
+      p(x, 7, '#f2f6ff');
+      p(x, 8, '#dce6f5');
+    }
+    // Blanket + telepad cyan glow rune
+    for (let x = 7; x <= 14; x++) {
+      p(x, 8, '#c93844');
+      p(x, 9, '#9e2630');
+    }
+    p(10, 8, '#5ae2f5');
+    p(11, 8, '#5ae2f5');
   }
 }
 

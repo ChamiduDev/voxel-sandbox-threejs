@@ -544,6 +544,95 @@
       max-height: calc(100dvh - 16px); padding: 10px 12px;
     }
     body.is-mobile #crafting-header h2 { font-size: 15px; letter-spacing: 1.5px; }
+
+    /* Telepad & Player Actions Menu */
+    #telepad-overlay {
+      position: fixed; inset: 0; z-index: 26;
+      background: rgba(6, 10, 16, 0.72);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+      backdrop-filter: blur(4px);
+    }
+    #telepad-overlay.hidden { display: none; }
+    #telepad-panel {
+      width: min(560px, 95vw);
+      max-height: min(640px, 88vh);
+      display: flex; flex-direction: column; gap: 10px;
+      background: rgba(16, 22, 32, 0.96);
+      border: 2px solid rgba(110, 210, 255, 0.35);
+      border-radius: 10px;
+      padding: 16px;
+      color: #eef4ff;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+    }
+    .tp-header {
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      padding-bottom: 8px;
+    }
+    .tp-header h2 {
+      margin: 0; font-size: 17px; letter-spacing: 2px; color: #7ee3ff;
+    }
+    .tp-close-btn {
+      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; font-weight: 700; font-size: 11px;
+    }
+    .tp-close-btn:hover { background: rgba(255, 255, 255, 0.2); }
+    .tp-actions-bar { display: flex; gap: 8px; }
+    .tp-actions-bar.hidden, .tp-manage.hidden { display: none; }
+    .tp-action-tab {
+      background: rgba(70, 180, 255, 0.2); border: 1px solid rgba(110, 210, 255, 0.55);
+      color: #fff; border-radius: 6px; padding: 6px 12px; font-weight: 700; font-size: 12px; cursor: pointer;
+    }
+    .tp-manage {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(110, 210, 255, 0.25);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .tp-section-title { font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #7ee3ff; }
+    .tp-name-row { display: flex; gap: 8px; }
+    .tp-name-row input, .tp-search-row input {
+      flex: 1; padding: 7px 10px; border-radius: 6px;
+      background: rgba(8, 12, 18, 0.9); border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff; font-size: 13px; outline: none;
+    }
+    .tp-name-row input:focus, .tp-search-row input:focus { border-color: #66d9ff; }
+    .tp-search-row { display: flex; }
+    .tp-owners-label { font-size: 11px; color: #b7c8e0; }
+    .tp-owners-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tp-owner-chip {
+      padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #cbd8eb; cursor: pointer;
+    }
+    .tp-owner-chip.allowed {
+      background: rgba(56, 189, 120, 0.24); border-color: rgba(82, 220, 148, 0.6); color: #d8ffea;
+    }
+    .tp-owner-chip.original { cursor: default; opacity: 0.9; }
+    .tp-bed-list {
+      flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+      min-height: 140px; max-height: 290px;
+    }
+    .tp-bed-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 11px; border-radius: 7px; cursor: pointer;
+      background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .tp-bed-row:hover, .tp-bed-row.selected {
+      background: rgba(70, 185, 255, 0.22); border-color: rgba(110, 215, 255, 0.7);
+    }
+    .tp-bed-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .tp-bed-name { font-size: 13px; font-weight: 800; color: #ffffff; }
+    .tp-bed-meta { font-size: 11px; color: #a7bcd6; }
+    .tp-btn {
+      background: #2f9ce6; border: none; color: #fff; font-weight: 800; font-size: 11px;
+      padding: 6px 11px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+    }
+    .tp-btn:hover { background: #4bb2f7; }
+    .tp-empty { padding: 18px; text-align: center; color: #9cb0c9; font-size: 13px; }
+    .tp-footer-hint { font-size: 11px; color: #8ea4c2; text-align: center; }
   </style>
 </head>
 <body>
@@ -556,6 +645,7 @@
   <div id="hud-actions">
     <button class="hud-btn" id="hud-inv-btn">[I] Inventory</button>
     <button class="hud-btn" id="hud-craft-btn">[C] Craft</button>
+    <button class="hud-btn" id="hud-actions-menu-btn">[M] Actions</button>
     <button class="hud-btn" id="hud-save-btn">[F5] Save</button>
     <button class="hud-btn" id="freeze-time-btn">[G] Time: Live</button>
     <button class="hud-btn" id="freeze-weather-btn">[H] Weather: Live</button>

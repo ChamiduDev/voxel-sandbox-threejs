@@ -16,6 +16,7 @@ import { ITEM_TORCH } from './items/Items.js';
 import { GameClient } from './network/GameClient.js';
 import { AuthAndMapUI } from './network/AuthAndMapUI.js';
 import { InGameAdminUI } from './network/InGameAdminUI.js';
+import { TelepadMenuUI } from './ui/TelepadMenuUI.js';
 
 /* ------------------------------------------------------------------ */
 /*  Renderer / Scene / Camera                                         */
@@ -76,6 +77,7 @@ const newWorldBtn = document.getElementById('new-world-btn');
 const respawnBtn = document.getElementById('respawn-btn');
 const hudInvBtn = document.getElementById('hud-inv-btn');
 const hudCraftBtn = document.getElementById('hud-craft-btn');
+const hudActionsMenuBtn = document.getElementById('hud-actions-menu-btn');
 const interactPromptEl = document.getElementById('interact-prompt');
 const hudSaveBtn = document.getElementById('hud-save-btn');
 const freezeTimeBtn = document.getElementById('freeze-time-btn');
@@ -257,6 +259,58 @@ const inventoryUI = new InventoryUI({
   }
 });
 
+const telepadMenuUI = new TelepadMenuUI({
+  world,
+  hud,
+  getPlayerId: () => interaction.playerId || 'local',
+  getKnownPlayers: () => {
+    const list = [];
+    if (gameClient?.remotePlayers) {
+      for (const [id, rp] of gameClient.remotePlayers.entries()) {
+        list.push({ id, name: rp.displayName || id });
+      }
+    }
+    return list;
+  },
+  onTeleport: (bed) => {
+    if (!bed) return;
+    if (world.streamingMode && gameClient?.connected && typeof gameClient.requestChunksAround === 'function') {
+      gameClient.requestChunksAround(bed.spawnX, bed.spawnZ);
+    } else if (world.streamingMode && typeof world.ensureTerrainAround === 'function') {
+      world.ensureTerrainAround(bed.spawnX, bed.spawnZ, 2);
+    }
+    player.position.set(bed.spawnX, bed.spawnY, bed.spawnZ);
+    player.velocity.set(0, 0, 0);
+    player.onGround = false;
+    hud.showToast(`Teleported to "${bed.name}"`, 2.0);
+  },
+  onUpdateBed: (bed) => {
+    if (gameClient?.connected && typeof gameClient.sendBedUpsert === 'function') {
+      gameClient.sendBedUpsert(bed);
+    }
+    saveGame(false);
+  },
+  onOpenChange: (isOpen) => {
+    if (isOpen) {
+      if (craftingUI.isOpen) craftingUI.close();
+      if (inventoryUI.isOpen) inventoryUI.close();
+      if (npcTradeUI.isOpen) npcTradeUI.close();
+      interaction.setLeftDown(false);
+      clearMoveInput();
+      overlay.classList.add('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else if (!player.dead && !isResetting && !craftingUI.isOpen && !inventoryUI.isOpen && !npcTradeUI.isOpen) {
+      requestLock();
+    }
+  }
+});
+
+interaction.onOpenCraftingTable = () => {
+  if (!player.dead && !inventoryUI.isOpen && !npcTradeUI.isOpen && !telepadMenuUI.isOpen) {
+    craftingUI.open(true);
+  }
+};
+
 /* ------------------------------------------------------------------ */
 /*  Clean New Game reset (clears localStorage + all world state)      */
 /* ------------------------------------------------------------------ */
@@ -436,6 +490,16 @@ hudCraftBtn.addEventListener('click', (e) => {
   if (!player.dead) craftingUI.toggle();
 });
 
+if (hudActionsMenuBtn) {
+  hudActionsMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!player.dead) {
+      if (telepadMenuUI.isOpen && telepadMenuUI.mode === 'actions') telepadMenuUI.close();
+      else telepadMenuUI.openActions();
+    }
+  });
+}
+
 hudSaveBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   saveGame(true);
@@ -602,7 +666,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mousedown', (e) => {
-  if (isMobileDevice() || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || inGameAdminUI.isOpen) return;
+  if (isMobileDevice() || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || inGameAdminUI.isOpen) return;
   if (
     e.target.closest('#overlay') ||
     e.target.closest('#hotbar') ||
@@ -653,12 +717,30 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (telepadMenuUI.isOpen) {
+    if (telepadMenuUI.handleKeyDown(e)) return;
+    return;
+  }
+
   if (e.code === 'KeyE') {
     e.preventDefault();
     if (npcTradeUI.isOpen) {
       npcTradeUI.close();
       if (!player.dead && !isResetting) requestLock();
     } else if (!craftingUI.isOpen && !inventoryUI.isOpen) {
+      if (interaction.isTargetingCraftingTable()) {
+        craftingUI.open(true);
+        return;
+      }
+      const bed = interaction.getBedUnderOrTargeted();
+      if (bed) {
+        if (interaction.canUseBed(bed)) {
+          telepadMenuUI.openTelepad(bed);
+        } else {
+          hud.showToast(`Only owners of "${bed.name}" can use this telepad!`, 2.0);
+        }
+        return;
+      }
       if (interaction.toggleDoorOpenAtTarget()) {
         return;
       }
@@ -669,6 +751,14 @@ window.addEventListener('keydown', (e) => {
         npcTradeUI.open(npc);
       }
     }
+    return;
+  }
+
+  if (e.code === 'KeyM' && !craftingUI.isOpen && !inventoryUI.isOpen && !npcTradeUI.isOpen) {
+    if (!worldLoopStarted) return;
+    e.preventDefault();
+    if (telepadMenuUI.isOpen) telepadMenuUI.close();
+    else telepadMenuUI.openActions();
     return;
   }
 
@@ -860,6 +950,7 @@ function animate() {
     craftingUI.isOpen ||
     inventoryUI.isOpen ||
     npcTradeUI.isOpen ||
+    telepadMenuUI.isOpen ||
     inGameAdminUI.isOpen ||
     !overlay.classList.contains('hidden');
 

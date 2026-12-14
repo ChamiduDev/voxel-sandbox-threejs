@@ -44,9 +44,20 @@ export const DOOR_BOTTOM_OPEN = 25;
 export const DOOR_TOP_OPEN = 26;
 export const SNOW = 27;
 export const TERRACOTTA = 28;
+export const CRAFTING_TABLE = 29;
+export const BED_PILLOW = 30;
+export const BED_BODY = 31;
 
 export function isDoorBlock(type) {
   return type === DOOR_BOTTOM || type === DOOR_TOP || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN;
+}
+
+export function isBedBlock(type) {
+  return type === BED_PILLOW || type === BED_BODY;
+}
+
+export function isCraftingTableBlock(type) {
+  return type === CRAFTING_TABLE;
 }
 
 export const BLOCK_DEFS = {
@@ -77,7 +88,10 @@ export const BLOCK_DEFS = {
   [DOOR_BOTTOM_OPEN]: { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
   [DOOR_TOP_OPEN]:    { name: 'Open Door',        top: 'door_open',        side: 'door_open',        bottom: 'door_open',        hardness: 1.20, solid: false, opaque: false, color: 0x8b5a2b },
   [SNOW]:             { name: 'Snow',             top: 'snow',             side: 'snow',             bottom: 'snow',             hardness: 0.35, solid: true,  opaque: true,  color: 0xf0f6ff },
-  [TERRACOTTA]:       { name: 'Canyon Rock',      top: 'terracotta',       side: 'terracotta',       bottom: 'terracotta',       hardness: 1.40, solid: true,  opaque: true,  color: 0xb66040 }
+  [TERRACOTTA]:       { name: 'Canyon Rock',      top: 'terracotta',       side: 'terracotta',       bottom: 'terracotta',       hardness: 1.40, solid: true,  opaque: true,  color: 0xb66040 },
+  [CRAFTING_TABLE]:   { name: 'Crafting Table',   top: 'crafting_table_top', side: 'crafting_table_side', bottom: 'planks',      hardness: 1.00, solid: true,  opaque: true,  color: 0x9e7144 },
+  [BED_PILLOW]:       { name: 'Bed Telepad',      top: 'bed_top_pillow',   side: 'bed_side',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: true,  color: 0xe8eef7 },
+  [BED_BODY]:         { name: 'Bed Telepad',      top: 'bed_top_blanket',  side: 'bed_side',         bottom: 'planks',           hardness: 1.20, solid: true,  opaque: true,  color: 0xb83440 }
 };
 
 /* ------------------------------------------------------------------ */
@@ -195,6 +209,9 @@ export class World {
     this.berryTimers = new Map();
     this.doorOwners = new Map();
     this.doorLocks = new Map();
+    this.beds = new Map();
+    this.bedCellToId = new Map();
+    this.craftingTableLinks = new Map();
     this.treePositions = [];
     this.seed = 0;
 
@@ -247,6 +264,9 @@ export class World {
     this.berryTimers.clear();
     this.doorOwners.clear();
     this.doorLocks.clear();
+    this.beds.clear();
+    this.bedCellToId.clear();
+    this.craftingTableLinks.clear();
 
     this.streamingMode = true;
     this.worldSize = worldSize;
@@ -540,7 +560,9 @@ export class World {
     }
     const doorOwners = Array.from(this.doorOwners.entries());
     const doorLocks = Array.from(this.doorLocks.entries());
-    return { seed: this.seed, blocks, berryTimers, doorOwners, doorLocks };
+    const beds = Array.from(this.beds.values());
+    const craftingTableLinks = Array.from(this.craftingTableLinks.entries());
+    return { seed: this.seed, blocks, berryTimers, doorOwners, doorLocks, beds, craftingTableLinks };
   }
 
   reset(newSeed = 0) {
@@ -549,6 +571,9 @@ export class World {
     this.berryTimers.clear();
     this.doorOwners.clear();
     this.doorLocks.clear();
+    this.beds.clear();
+    this.bedCellToId.clear();
+    this.craftingTableLinks.clear();
     this.dirtyChunks.clear();
     this.treePositions = [];
 
@@ -608,12 +633,84 @@ export class World {
         }
       }
     }
+    this.beds.clear();
+    this.bedCellToId.clear();
+    if (Array.isArray(data.beds)) {
+      for (const bed of data.beds) {
+        this.setBedRecord(bed);
+      }
+    }
+    this.craftingTableLinks.clear();
+    if (Array.isArray(data.craftingTableLinks)) {
+      for (const [key, partner] of data.craftingTableLinks) {
+        if (typeof key === 'string' && typeof partner === 'string') {
+          this.craftingTableLinks.set(key, partner);
+        }
+      }
+    }
     // Immediately rebuild any dirty chunks from loaded save
     for (const key of this.dirtyChunks) {
       const chunk = this.chunks[key];
       if (chunk) this.buildChunkMesh(chunk);
     }
     this.dirtyChunks.clear();
+  }
+
+  setBedRecord(bed) {
+    if (!bed || typeof bed.id !== 'string' || !Array.isArray(bed.cells)) return;
+    const prev = this.beds.get(bed.id);
+    if (prev && Array.isArray(prev.cells)) {
+      for (const [cx, cy, cz] of prev.cells) {
+        this.bedCellToId.delete(`${cx},${cy},${cz}`);
+      }
+    }
+    const owners = Array.isArray(bed.owners) ? Array.from(new Set(bed.owners.filter((o) => typeof o === 'string' && o))) : [];
+    if (bed.originalOwnerId && !owners.includes(bed.originalOwnerId)) {
+      owners.unshift(bed.originalOwnerId);
+    }
+    const normalized = {
+      id: bed.id,
+      x: Number(bed.x) || 0,
+      y: Number(bed.y) || 0,
+      z: Number(bed.z) || 0,
+      spawnX: Number(bed.spawnX) || (Number(bed.x) + 0.5),
+      spawnY: Number(bed.spawnY) || (Number(bed.y) + 1),
+      spawnZ: Number(bed.spawnZ) || (Number(bed.z) + 0.5),
+      name: typeof bed.name === 'string' && bed.name.trim() ? bed.name.trim() : `Bed (${bed.x}, ${bed.z})`,
+      originalOwnerId: String(bed.originalOwnerId || ''),
+      originalOwnerName: String(bed.originalOwnerName || 'Player'),
+      owners,
+      cells: bed.cells.map((c) => [Number(c[0]) | 0, Number(c[1]) | 0, Number(c[2]) | 0])
+    };
+    this.beds.set(normalized.id, normalized);
+    for (const [cx, cy, cz] of normalized.cells) {
+      this.bedCellToId.set(`${cx},${cy},${cz}`, normalized.id);
+    }
+  }
+
+  deleteBedRecord(bedId) {
+    const bed = this.beds.get(bedId);
+    if (!bed) return null;
+    for (const [cx, cy, cz] of bed.cells) {
+      this.bedCellToId.delete(`${cx},${cy},${cz}`);
+    }
+    this.beds.delete(bedId);
+    return bed;
+  }
+
+  getBedAt(x, y, z) {
+    const id = this.bedCellToId.get(`${x},${y},${z}`);
+    return id ? (this.beds.get(id) || null) : null;
+  }
+
+  getOwnedBeds(playerId) {
+    const out = [];
+    for (const bed of this.beds.values()) {
+      if (!playerId || bed.originalOwnerId === playerId || bed.owners.includes(playerId)) {
+        out.push(bed);
+      }
+    }
+    return out;
   }
 
   /* ------------------------------------------------------------------ */

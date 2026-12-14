@@ -617,6 +617,7 @@ export class GameClient {
       }
       if (this.interaction) {
         this.interaction.playerId = msg.playerId || this.user?.id || 'local';
+        this.interaction.playerName = this.user?.display_name || this.user?.email || 'Player';
         this.interaction.isServerOwner = ownerFlag;
       }
       if (Array.isArray(msg.doorOwners) && this.world?.doorOwners) {
@@ -629,6 +630,13 @@ export class GameClient {
         this.world.doorLocks.clear();
         for (const [k, locked] of msg.doorLocks) {
           this.world.doorLocks.set(k, Boolean(locked));
+        }
+      }
+      if (Array.isArray(msg.beds) && this.world?.beds) {
+        this.world.beds.clear();
+        this.world.bedCellToId?.clear();
+        for (const bed of msg.beds) {
+          this.world.setBedRecord?.(bed);
         }
       }
       if (msg.environment) this.applyRemoteEnvironment(msg.environment);
@@ -802,6 +810,10 @@ export class GameClient {
           }
         }
       }
+    } else if (msg.type === 'bed_upsert' && msg.bed && this.world?.setBedRecord) {
+      this.world.setBedRecord(msg.bed);
+    } else if (msg.type === 'bed_delete' && typeof msg.bedId === 'string' && this.world?.deleteBedRecord) {
+      this.world.deleteBedRecord(msg.bedId);
     }
   }
 
@@ -1252,6 +1264,16 @@ export class GameClient {
   sendDoorLock(x, y, z, locked) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: 'door_lock', x, y, z, locked: Boolean(locked) }));
+  }
+
+  sendBedUpsert(bed) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'bed_upsert', bed }));
+  }
+
+  sendBedDelete(bedId) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'bed_delete', bedId }));
   }
 
   /**

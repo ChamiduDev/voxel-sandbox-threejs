@@ -4,6 +4,7 @@ import { Quadtree } from '../../../engine/src/spatial/Quadtree.js';
 import { getSurfaceHeight } from '../../../engine/src/world/TerrainGenerator.js';
 import { isDatabaseConnected, playersCol, PlayerSavedState, WorldDoc, worldsCol } from '../db/mongo.js';
 import {
+  BedTelepadRecord,
   BlockChange,
   CharacterConfig,
   DeadPlayerCorpse,
@@ -54,6 +55,8 @@ export class MapRoom {
   private torchMap = new Map<string, { x: number; y: number; z: number; nx: number; ny: number; nz: number }>();
   private doorOwners = new Map<string, string>();
   private doorLocks = new Map<string, boolean>();
+  private beds = new Map<string, BedTelepadRecord>();
+  private bedCellToId = new Map<string, string>();
   private bounds = { minCx: 0, maxCx: 511, minCz: 0, maxCz: 511 };
   private expandedChunks = 0;
   private terrain!: TerrainQuery;
@@ -152,6 +155,19 @@ export class MapRoom {
       for (const [k, locked] of doc.doorLocks) {
         if (typeof k === 'string' && typeof locked === 'boolean') {
           this.doorLocks.set(k, locked);
+        }
+      }
+    }
+
+    this.beds.clear();
+    this.bedCellToId.clear();
+    if (Array.isArray(doc.beds)) {
+      for (const bed of doc.beds) {
+        if (bed && typeof bed.id === 'string' && Array.isArray(bed.cells)) {
+          this.beds.set(bed.id, bed);
+          for (const [cx, cy, cz] of bed.cells) {
+            this.bedCellToId.set(`${cx},${cy},${cz}`, bed.id);
+          }
         }
       }
     }
@@ -269,6 +285,8 @@ export class MapRoom {
     this.torchMap.clear();
     this.doorOwners.clear();
     this.doorLocks.clear();
+    this.beds.clear();
+    this.bedCellToId.clear();
 
     // Clear saved player positions/inventories in MongoDB
     await playersCol().updateMany({}, { $unset: { savedState: '' }, $set: { updatedAt: new Date() } });
@@ -500,6 +518,7 @@ export class MapRoom {
     const torches = Array.from(this.torchMap.values());
     const doorOwners = Array.from(this.doorOwners.entries());
     const doorLocks = Array.from(this.doorLocks.entries());
+    const beds = Array.from(this.beds.values());
 
     this.sendJson(ws, {
       type: 'welcome',
@@ -512,6 +531,7 @@ export class MapRoom {
       torches,
       doorOwners,
       doorLocks,
+      beds,
       savedState,
       serverTime: Date.now(),
     });
@@ -652,6 +672,16 @@ export class MapRoom {
         const existingType = this.blockStore.get(x, y, z);
         const isDoorExisting = existingType === 23 || existingType === 24 || existingType === 25 || existingType === 26;
         const isDoorNew = blockType === 23 || blockType === 24 || blockType === 25 || blockType === 26;
+        const isBedExisting = existingType === 30 || existingType === 31;
+
+        if (isBedExisting && blockType === 0) {
+          const bedId = this.bedCellToId.get(key);
+          const bed = bedId ? this.beds.get(bedId) : undefined;
+          if (bed && bed.originalOwnerId !== playerId) {
+            this.sendJson(conn.ws, { type: 'block_revert', x, y, z, blockType: existingType });
+            return;
+          }
+        }
 
         if (isDoorExisting) {
           const ownerId = this.doorOwners.get(key);
@@ -731,6 +761,66 @@ export class MapRoom {
         this.doorLocks.set(`${x},${y + 1},${z}`, locked);
         this.dirty = true;
         this.pendingDoorLockChanges.push({ x, y, z, locked, playerId });
+      }
+    } else if (msg.type === 'bed_upsert') {
+      const raw = msg.bed as Partial<BedTelepadRecord> | undefined;
+      if (!raw || typeof raw.id !== 'string' || !Array.isArray(raw.cells) || raw.cells.length === 0) return;
+      const existing = this.beds.get(raw.id);
+      if (existing && existing.originalOwnerId !== playerId) {
+        return;
+      }
+      const origId = existing ? existing.originalOwnerId : playerId;
+      const origName = existing
+        ? existing.originalOwnerName
+        : (conn.player.displayName || String(raw.originalOwnerName || 'Player'));
+      const ownersSet = new Set<string>(
+        Array.isArray(raw.owners) ? raw.owners.filter((o): o is string => typeof o === 'string' && o.length > 0) : []
+      );
+      ownersSet.add(origId);
+      const record: BedTelepadRecord = {
+        id: raw.id,
+        x: Number(raw.x) || 0,
+        y: Number(raw.y) || 0,
+        z: Number(raw.z) || 0,
+        spawnX: Number(raw.spawnX) || (Number(raw.x) + 0.5),
+        spawnY: Number(raw.spawnY) || (Number(raw.y) + 1),
+        spawnZ: Number(raw.spawnZ) || (Number(raw.z) + 0.5),
+        name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 32) : `Bed (${Number(raw.x) || 0}, ${Number(raw.z) || 0})`,
+        originalOwnerId: origId,
+        originalOwnerName: origName,
+        owners: Array.from(ownersSet),
+        cells: raw.cells.map((c) => [Number(c[0]) | 0, Number(c[1]) | 0, Number(c[2]) | 0]),
+      };
+      if (existing) {
+        for (const [cx, cy, cz] of existing.cells) {
+          this.bedCellToId.delete(`${cx},${cy},${cz}`);
+        }
+      }
+      this.beds.set(record.id, record);
+      for (const [cx, cy, cz] of record.cells) {
+        this.bedCellToId.set(`${cx},${cy},${cz}`, record.id);
+      }
+      this.dirty = true;
+      for (const client of this.clients.values()) {
+        if (client.player.id !== playerId) {
+          this.sendJson(client.ws, { type: 'bed_upsert', bed: record });
+        }
+      }
+    } else if (msg.type === 'bed_delete') {
+      const bedId = typeof msg.bedId === 'string' ? msg.bedId : '';
+      const existing = this.beds.get(bedId);
+      if (!existing || existing.originalOwnerId !== playerId) {
+        return;
+      }
+      for (const [cx, cy, cz] of existing.cells) {
+        this.bedCellToId.delete(`${cx},${cy},${cz}`);
+      }
+      this.beds.delete(bedId);
+      this.dirty = true;
+      for (const client of this.clients.values()) {
+        if (client.player.id !== playerId) {
+          this.sendJson(client.ws, { type: 'bed_delete', bedId });
+        }
       }
     } else if (msg.type === 'drop_spawn') {
       const id = typeof msg.id === 'string' ? msg.id : '';
@@ -1086,6 +1176,7 @@ export class MapRoom {
     const torches = Array.from(this.torchMap.values());
     const doorOwners = Array.from(this.doorOwners.entries());
     const doorLocks = Array.from(this.doorLocks.entries());
+    const beds = Array.from(this.beds.values());
     const berryTimers = Array.from(this.berryTimers.entries());
 
     const worldDoc: WorldDoc = {
@@ -1099,6 +1190,7 @@ export class MapRoom {
       torches,
       doorOwners,
       doorLocks,
+      beds,
       environment: { ...this.environment },
       updatedAt: new Date(),
     };

@@ -1,6 +1,6 @@
 import { Collection, Db, MongoClient } from 'mongodb';
 import { config } from '../config.js';
-import { CharacterConfig, EnvironmentState, PlayerSettings } from '../types.js';
+import { BedTelepadRecord, CharacterConfig, EnvironmentState, PlayerSettings } from '../types.js';
 
 export type PlayerRole = 'owner' | 'admin' | 'general';
 
@@ -28,6 +28,7 @@ export interface WorldDoc {
   torches: Array<{ x: number; y: number; z: number; nx?: number; ny?: number; nz?: number }>;
   doorOwners: Array<[string, string]>;
   doorLocks?: Array<[string, boolean]>;
+  beds?: BedTelepadRecord[];
   environment: EnvironmentState;
   updatedAt: Date;
 }

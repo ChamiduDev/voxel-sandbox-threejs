@@ -1,4 +1,4 @@
-import { WOOD, COAL_ORE, PLANKS, COBBLESTONE } from '../world/World.js';
+import { WOOD, COAL_ORE, PLANKS, COBBLESTONE, WOOL } from '../world/World.js';
 
 export const TOOL_PICKAXE = 'tool_pickaxe';
 export const TOOL_HOE = 'tool_hoe';
@@ -8,6 +8,8 @@ export const TOOL_STONE_HOE = 'stone_hoe';
 export const ITEM_STICK = 'stick';
 export const ITEM_TORCH = 'torch';
 export const ITEM_DOOR = 'door';
+export const ITEM_CRAFTING_TABLE = 'crafting_table';
+export const ITEM_BED = 'bed';
 
 export const FOOD_APPLE = 'apple';
 export const FOOD_BERRIES = 'berries';
@@ -24,7 +26,9 @@ export const TOOL_DEFS = {
 export const MATERIAL_DEFS = {
   [ITEM_STICK]: { name: 'Stick' },
   [ITEM_TORCH]: { name: 'Torch' },
-  [ITEM_DOOR]: { name: 'Wooden Door' }
+  [ITEM_DOOR]: { name: 'Wooden Door' },
+  [ITEM_CRAFTING_TABLE]: { name: 'Crafting Table' },
+  [ITEM_BED]: { name: 'Bed Telepad' }
 };
 
 export const FOOD_DEFS = {
@@ -56,6 +60,16 @@ export const CRAFTING_RECIPES = [
     note: 'Used for torches and stone tools'
   },
   {
+    id: 'craft_crafting_table',
+    title: 'Crafting Table (2×1×1)',
+    category: 'building',
+    ingredients: [
+      { item: PLANKS, count: 4 }
+    ],
+    output: { item: ITEM_CRAFTING_TABLE, count: 1 },
+    note: 'Place & press [E] to unlock advanced recipes'
+  },
+  {
     id: 'craft_torches_wood',
     title: 'Torches (Wood)',
     category: 'lighting',
@@ -81,33 +95,48 @@ export const CRAFTING_RECIPES = [
     id: 'craft_door',
     title: 'Wooden Door',
     category: 'lighting',
+    requiresTable: true,
     ingredients: [
       { item: PLANKS, count: 6 }
     ],
     output: { item: ITEM_DOOR, count: 1 },
-    note: '2-block door — toggle Locked / Open [R]'
+    note: '2-block door — toggle Locked / Open [R] (Crafting Table)'
+  },
+  {
+    id: 'craft_bed',
+    title: 'Bed Telepad (4×3×1)',
+    category: 'lighting',
+    requiresTable: true,
+    ingredients: [
+      { item: WOOL, count: 3 },
+      { item: PLANKS, count: 3 }
+    ],
+    output: { item: ITEM_BED, count: 1 },
+    note: '4×3×1 Telepad — press [E] over bed to teleport or manage owners'
   },
   {
     id: 'craft_stone_pickaxe',
     title: 'Stone Pickaxe',
     category: 'tools',
+    requiresTable: true,
     ingredients: [
       { item: COBBLESTONE, count: 3 },
       { item: ITEM_STICK, count: 2 }
     ],
     output: { item: TOOL_STONE_PICKAXE, count: 1 },
-    note: 'Upgrades Pickaxe — mines stone & ores much faster'
+    note: 'Upgrades Pickaxe — mines stone & ores much faster (Crafting Table)'
   },
   {
     id: 'craft_stone_hoe',
     title: 'Stone Hoe',
     category: 'tools',
+    requiresTable: true,
     ingredients: [
       { item: COBBLESTONE, count: 2 },
       { item: ITEM_STICK, count: 2 }
     ],
     output: { item: TOOL_STONE_HOE, count: 1 },
-    note: 'Upgrades Hoe — faster soil digging & tilling'
+    note: 'Upgrades Hoe — faster soil digging & tilling (Crafting Table)'
   },
   {
     id: 'cook_meat_wood',
@@ -156,7 +185,8 @@ export function isMaterialItem(item) {
 export function getItemCategory(item) {
   if (isTool(item)) return 'tools';
   if (isFood(item)) return 'food';
-  if (item === ITEM_TORCH || item === ITEM_DOOR) return 'lighting';
+  if (item === ITEM_TORCH || item === ITEM_DOOR || item === ITEM_BED) return 'lighting';
+  if (item === ITEM_CRAFTING_TABLE) return 'building';
   if (isMaterialItem(item)) return 'materials';
   if (typeof item === 'number') return 'blocks';
   return 'materials';
