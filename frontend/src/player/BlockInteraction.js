@@ -40,7 +40,6 @@ import {
 } from '../world/World.js';
 import { createCrackTexture } from '../world/Textures.js';
 import { supportedStructures } from '../world/SupportedStructure.js';
-import { WIRE_MODE_LABELS } from '../../../engine/src/world/WireModes.js';
 import {
   TOOL_PICKAXE,
   TOOL_HOE,
@@ -591,13 +590,11 @@ export class BlockInteraction {
       return true;
     }
     if (t.type === REDSTONE_WIRE || t.type === REDSTONE_WIRE_ON) {
-      const axis = this.world.cycleWireAxis(t.x, t.y, t.z);
-      if (this.gameClient && typeof this.gameClient.sendWireAxis === 'function') {
-        this.gameClient.sendWireAxis(t.x, t.y, t.z, axis);
+      if (typeof this.onOpenWireConfig === 'function') {
+        this.onOpenWireConfig(t.x, t.y, t.z);
+        return true;
       }
-      this.hud.showToast(`Wire Flow: ${WIRE_MODE_LABELS[axis] || axis}`, 1.2);
-      if (this.onStateChange) this.onStateChange();
-      return true;
+      return false;
     }
     return false;
   }
@@ -645,7 +642,7 @@ export class BlockInteraction {
     }
     if (this.target && (this.target.type === REDSTONE_WIRE || this.target.type === REDSTONE_WIRE_ON)) {
       const axis = this.world.wireAxes.get(`${this.target.x},${this.target.y},${this.target.z}`) || 'x';
-      return { badge: `WIRE (${axis.toUpperCase()})`, badgeClass: 'unlocked', lines: ['[E] Rotate Wire / L-Turn'] };
+      return { badge: `WIRE (${axis.toUpperCase()})`, badgeClass: 'unlocked', lines: ['[E] Select Wire Shape'] };
     }
     if (this.target && (this.target.type === REDSTONE_LAMP_OFF || this.target.type === REDSTONE_LAMP_ON || this.target.type === GLOWING_LAMP)) {
       const color = this.world.getLampColor(this.target.x, this.target.y, this.target.z);

@@ -4,6 +4,8 @@ import { GrassBlades } from './GrassBlades.js';
 import { StylizedWater } from './WaterMaterial.js';
 import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
 import {
+  isCross2WireMode,
+  isSuperCrossWireMode,
   isTurnWireMode,
   isValidWireMode,
   nextWireMode
@@ -650,19 +652,25 @@ export class World {
     }
   }
 
-  cycleWireAxis(x, y, z) {
+  setWireAxis(x, y, z, axis) {
+    if (!isValidWireMode(axis)) return null;
     const key = `${x},${y},${z}`;
-    const cur = this.wireAxes.get(key) || 'x';
-    const next = nextWireMode(cur);
-    this.wireAxes.set(key, next);
-    this.lastWireAxis = next;
+    this.wireAxes.set(key, axis);
+    this.lastWireAxis = axis;
     if (this.streamingMode) {
       this.dirtyChunks.add(`${Math.floor(x / CHUNK_SIZE)},${Math.floor(y / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`);
     } else {
       this.markDirty(x >> 4, z >> 4);
     }
     this.updateRedstoneNetwork(x, y, z);
-    return next;
+    return axis;
+  }
+
+  cycleWireAxis(x, y, z) {
+    const key = `${x},${y},${z}`;
+    const cur = this.wireAxes.get(key) || 'x';
+    const next = nextWireMode(cur);
+    return this.setWireAxis(x, y, z, next);
   }
 
   getCircuitAdapter() {
@@ -1322,35 +1330,58 @@ export class World {
   /* ------------------------------------------------------------------ */
   /*  Mesh building                                                     */
   /* ------------------------------------------------------------------ */
+  _buildBoxGeometryWithFaceTiles(cacheKey, faceTiles, flipBottomV = false) {
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const uv = geo.attributes.uv;
+    for (let f = 0; f < 6; f++) {
+      const [gx, gy] = TILES[faceTiles[f]];
+      const u0 = gx / ATLAS_GRID;
+      const u1 = (gx + 1) / ATLAS_GRID;
+      const v1 = 1 - gy / ATLAS_GRID;
+      const v0 = 1 - (gy + 1) / ATLAS_GRID;
+      for (let i = 0; i < 4; i++) {
+        const idx = f * 4 + i;
+        const ou = uv.getX(idx);
+        const ov = flipBottomV && f === 3 ? 1 - uv.getY(idx) : uv.getY(idx);
+        uv.setXY(idx, u0 + (u1 - u0) * ou, v0 + (v1 - v0) * ov);
+      }
+    }
+    uv.needsUpdate = true;
+    this.geometryCache.set(cacheKey, geo);
+    return geo;
+  }
+
   getGeometry(type) {
     if (this.geometryCache.has(type)) return this.geometryCache.get(type);
     if (type === 'wire_turn') {
-      const geo = new THREE.BoxGeometry(1, 1, 1);
-      const uv = geo.attributes.uv;
-      const faceTiles = [
+      return this._buildBoxGeometryWithFaceTiles('wire_turn', [
         'redstone_wire_off_v', // +X (East)
         'wire_stone_empty',    // -X (West)
         'redstone_wire_turn',  // +Y (Top)
         'redstone_wire_turn',  // -Y (Bottom)
         'wire_stone_empty',    // +Z (South)
         'redstone_wire_off_v'  // -Z (North)
-      ];
-      for (let f = 0; f < 6; f++) {
-        const [gx, gy] = TILES[faceTiles[f]];
-        const u0 = gx / ATLAS_GRID;
-        const u1 = (gx + 1) / ATLAS_GRID;
-        const v1 = 1 - gy / ATLAS_GRID;
-        const v0 = 1 - (gy + 1) / ATLAS_GRID;
-        for (let i = 0; i < 4; i++) {
-          const idx = f * 4 + i;
-          const ou = uv.getX(idx);
-          const ov = f === 3 ? 1 - uv.getY(idx) : uv.getY(idx);
-          uv.setXY(idx, u0 + (u1 - u0) * ou, v0 + (v1 - v0) * ov);
-        }
-      }
-      uv.needsUpdate = true;
-      this.geometryCache.set('wire_turn', geo);
-      return geo;
+      ], true);
+    }
+    if (type === 'wire_cross2') {
+      return this._buildBoxGeometryWithFaceTiles('wire_cross2', [
+        'redstone_wire_off_v', // +X
+        'redstone_wire_off_v', // -X
+        'redstone_wire_cross', // +Y
+        'redstone_wire_cross', // -Y
+        'redstone_wire_off_v', // +Z
+        'redstone_wire_off_v'  // -Z
+      ]);
+    }
+    if (type === 'wire_cross3') {
+      return this._buildBoxGeometryWithFaceTiles('wire_cross3', [
+        'redstone_wire_cross',
+        'redstone_wire_cross',
+        'redstone_wire_cross',
+        'redstone_wire_cross',
+        'redstone_wire_cross',
+        'redstone_wire_cross'
+      ]);
     }
     const def = BLOCK_DEFS[type];
     const isBush = type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY;
@@ -1453,7 +1484,9 @@ export class World {
           let bucketKey = type;
           if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
             const mode = this.wireAxes.get(`${wx},${wy},${wz}`) || 'x';
-            if (isTurnWireMode(mode)) bucketKey = 'wire_turn';
+            if (isSuperCrossWireMode(mode)) bucketKey = 'wire_cross3';
+            else if (isCross2WireMode(mode)) bucketKey = 'wire_cross2';
+            else if (isTurnWireMode(mode)) bucketKey = 'wire_turn';
           }
           let arr = buckets.get(bucketKey);
           if (!arr) { arr = []; buckets.set(bucketKey, arr); }
@@ -1478,12 +1511,14 @@ export class World {
       const count = arr.length / 3;
       if (count === 0) continue;
       const geo = this.getGeometry(bucketKey);
-      const mat = this.getMaterial(bucketKey === 'wire_turn' ? REDSTONE_WIRE : bucketKey);
+      const isWireBucket =
+        bucketKey === 'wire_turn' || bucketKey === 'wire_cross2' || bucketKey === 'wire_cross3';
+      const mat = this.getMaterial(isWireBucket ? REDSTONE_WIRE : bucketKey);
       const mesh = new THREE.InstancedMesh(geo, mat, count);
       mesh.frustumCulled = true;
       mesh.matrixAutoUpdate = false;
 
-      const isWire = bucketKey === REDSTONE_WIRE || bucketKey === REDSTONE_WIRE_ON || bucketKey === 'wire_turn';
+      const isWire = bucketKey === REDSTONE_WIRE || bucketKey === REDSTONE_WIRE_ON || isWireBucket;
       for (let i = 0; i < count; i++) {
         const px = arr[i * 3];
         const py = arr[i * 3 + 1];
@@ -1496,6 +1531,16 @@ export class World {
           else if (mode === 'es') dummy.rotation.set(0, -Math.PI / 2, 0);
           else if (mode === 'sw') dummy.rotation.set(0, Math.PI, 0);
           else if (mode === 'wn') dummy.rotation.set(0, Math.PI / 2, 0);
+          else if (mode === 'eu') dummy.rotation.set(Math.PI / 2, 0, 0);
+          else if (mode === 'ed') dummy.rotation.set(-Math.PI / 2, 0, 0);
+          else if (mode === 'wu') dummy.rotation.set(-Math.PI / 2, Math.PI, 0);
+          else if (mode === 'wd') dummy.rotation.set(Math.PI / 2, Math.PI, 0);
+          else if (mode === 'nu') dummy.rotation.set(0, 0, Math.PI / 2);
+          else if (mode === 'nd') dummy.rotation.set(0, 0, -Math.PI / 2);
+          else if (mode === 'su') dummy.rotation.set(0, Math.PI, Math.PI / 2);
+          else if (mode === 'sd') dummy.rotation.set(0, Math.PI, -Math.PI / 2);
+          else if (mode === 'xy') dummy.rotation.set(Math.PI / 2, 0, 0);
+          else if (mode === 'zy') dummy.rotation.set(0, 0, Math.PI / 2);
           else dummy.rotation.set(0, 0, 0);
         } else {
           dummy.rotation.set(0, 0, 0);

@@ -18,6 +18,7 @@ import { AuthAndMapUI } from './network/AuthAndMapUI.js';
 import { InGameAdminUI } from './network/InGameAdminUI.js';
 import { TelepadMenuUI } from './ui/TelepadMenuUI.js';
 import { ProgrammableBlockUI } from './ui/ProgrammableBlockUI.js';
+import { WireConfigUI } from './ui/WireConfigUI.js';
 
 /* ------------------------------------------------------------------ */
 /*  Renderer / Scene / Camera                                         */
@@ -234,7 +235,24 @@ const programmableUI = new ProgrammableBlockUI({
   }
 });
 
+const wireConfigUI = new WireConfigUI({
+  world,
+  gameClient,
+  hud,
+  onOpenChange: (isOpen) => {
+    if (isOpen) {
+      interaction.setLeftDown(false);
+      clearMoveInput();
+      overlay.classList.add('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else if (!player.dead && !isResetting) {
+      requestLock();
+    }
+  }
+});
+
 interaction.onOpenProgrammable = (x, y, z) => programmableUI.open(x, y, z);
+interaction.onOpenWireConfig = (x, y, z) => wireConfigUI.open(x, y, z);
 
 world.onTntIgnite = (x, y, z) => {
   resources.playTntFuseSound(0.6);
@@ -692,7 +710,7 @@ mainMenuBtn.addEventListener('click', (e) => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-  if (player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || inGameAdminUI.isOpen) return;
+  if (player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || wireConfigUI.isOpen || inGameAdminUI.isOpen) return;
   if (!document.pointerLockElement) requestLock();
 });
 
@@ -715,6 +733,7 @@ document.addEventListener('pointerlockchange', () => {
       !npcTradeUI.isOpen &&
       !telepadMenuUI.isOpen &&
       !programmableUI.isOpen &&
+      !wireConfigUI.isOpen &&
       !inGameAdminUI.isOpen
     ) {
       overlay.classList.remove('hidden');
@@ -723,7 +742,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || inGameAdminUI.isOpen) return;
+  if (document.pointerLockElement !== renderer.domElement || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || wireConfigUI.isOpen || inGameAdminUI.isOpen) return;
   const sens = 0.0022;
   player.cameraYaw -= e.movementX * sens;
   player.cameraPitch -= e.movementY * sens;
@@ -736,7 +755,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mousedown', (e) => {
-  if (isMobileDevice() || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || inGameAdminUI.isOpen) return;
+  if (isMobileDevice() || player.dead || craftingUI.isOpen || inventoryUI.isOpen || npcTradeUI.isOpen || telepadMenuUI.isOpen || programmableUI.isOpen || wireConfigUI.isOpen || inGameAdminUI.isOpen) return;
   if (
     e.target.closest('#overlay') ||
     e.target.closest('#hotbar') ||
@@ -794,6 +813,11 @@ window.addEventListener('keydown', (e) => {
 
   if (programmableUI.isOpen) {
     if (e.code === 'Escape') programmableUI.close();
+    return;
+  }
+
+  if (wireConfigUI.isOpen) {
+    if (e.code === 'Escape') wireConfigUI.close();
     return;
   }
 
@@ -1031,6 +1055,7 @@ function animate() {
     npcTradeUI.isOpen ||
     telepadMenuUI.isOpen ||
     programmableUI.isOpen ||
+    wireConfigUI.isOpen ||
     inGameAdminUI.isOpen ||
     !overlay.classList.contains('hidden');
 

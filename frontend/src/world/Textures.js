@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export const TILE_SIZE = 16;
-export const ATLAS_GRID = 8;
+export const ATLAS_GRID = 10;
 export const ATLAS_SIZE = TILE_SIZE * ATLAS_GRID;
 
 /** [gridX, gridY] inside the 6x6 atlas */
@@ -70,7 +70,8 @@ export const TILES = {
   wire_stone_empty:    [7, 3],
   redstone_wire_off_v: [7, 4],
   redstone_wire_on_v:  [7, 5],
-  redstone_wire_turn:  [7, 6]
+  redstone_wire_turn:  [8, 0],
+  redstone_wire_cross: [8, 1]
 };
 
 /* ------------------------------------------------------------------ */
@@ -822,6 +823,16 @@ function paintTile(ctx, name, gx, gy, rng) {
           const northLeg = (x === 7 || x === 8) && y <= 8;
           const eastLeg = (y === 7 || y === 8) && x >= 7;
           if (northLeg || eastLeg) px(x, y, 78 + v * 0.4, 24, 24);
+          else px(x, y, 72 + v, 72 + v, 76 + v);
+        }
+      }
+      break;
+    }
+    case 'redstone_wire_cross': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 10;
+          if (x === 7 || x === 8 || y === 7 || y === 8) px(x, y, 78 + v * 0.4, 24, 24);
           else px(x, y, 72 + v, 72 + v, 76 + v);
         }
       }
