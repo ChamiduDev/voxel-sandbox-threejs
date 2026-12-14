@@ -4,12 +4,15 @@ import { GrassBlades } from './GrassBlades.js';
 import { StylizedWater } from './WaterMaterial.js';
 import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
 import {
-  CARDINAL_STEPS,
-  WIRE_PORTS,
   isTurnWireMode,
   isValidWireMode,
   nextWireMode
 } from '../../../engine/src/world/WireModes.js';
+import {
+  CircuitSimulator,
+  isRedstoneConductive,
+  isRedstonePowerSource
+} from '../../../engine/src/world/CircuitSimulator.js';
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                         */
@@ -98,22 +101,7 @@ export function isCraftingTableBlock(type) {
   return type === CRAFTING_TABLE;
 }
 
-export function isRedstonePowerSource(type) {
-  return type === LEVER_ON || type === REDSTONE_WIRE_ON;
-}
-
-export function isRedstoneConductive(type) {
-  return (
-    type === REDSTONE_WIRE ||
-    type === REDSTONE_WIRE_ON ||
-    type === LEVER_OFF ||
-    type === LEVER_ON ||
-    type === REDSTONE_LAMP_OFF ||
-    type === REDSTONE_LAMP_ON ||
-    type === PROGRAMMABLE_BLOCK ||
-    type === TNT
-  );
-}
+export { isRedstoneConductive, isRedstonePowerSource };
 
 export const BLOCK_DEFS = {
   [GRASS]:            { name: 'Grass Block',      top: 'grass_top',        side: 'grass_side',       bottom: 'dirt',             hardness: 0.55, solid: true,  opaque: true,  color: 0x6aa84f },
@@ -304,7 +292,8 @@ export class World {
       this.scene.add(l);
       return l;
     });
-    this._updatingRedstone = false;
+    this.circuitSimulator = new CircuitSimulator();
+    this._suppressCircuitSideEffects = false;
     this.onExplosion = null;
     this.onTntIgnite = null;
     this.onTntFuseTick = null;
@@ -490,35 +479,6 @@ export class World {
   }
 
   isOpaque(type) {
-    if (type === 'wire_turn') {
-      if (this.geometryCache.has('wire_turn')) return this.geometryCache.get('wire_turn');
-      const geo = new THREE.BoxGeometry(1, 1, 1);
-      const uv = geo.attributes.uv;
-      const faceTiles = [
-        'redstone_wire_off_v', // +X (East)
-        'wire_stone_empty',    // -X (West)
-        'redstone_wire_turn',  // +Y (Top)
-        'redstone_wire_turn',  // -Y (Bottom)
-        'wire_stone_empty',    // +Z (South)
-        'redstone_wire_off_v'  // -Z (North)
-      ];
-      for (let f = 0; f < 6; f++) {
-        const [gx, gy] = TILES[faceTiles[f]];
-        const u0 = gx / ATLAS_GRID;
-        const u1 = (gx + 1) / ATLAS_GRID;
-        const v1 = 1 - gy / ATLAS_GRID;
-        const v0 = 1 - (gy + 1) / ATLAS_GRID;
-        for (let i = 0; i < 4; i++) {
-          const idx = f * 4 + i;
-          const ou = uv.getX(idx);
-          const ov = uv.getY(idx);
-          uv.setXY(idx, u0 + (u1 - u0) * ou, v0 + (v1 - v0) * ov);
-        }
-      }
-      uv.needsUpdate = true;
-      this.geometryCache.set('wire_turn', geo);
-      return geo;
-    }
     const def = BLOCK_DEFS[type];
     return !!(def && def.opaque);
   }
@@ -556,7 +516,7 @@ export class World {
       if (lz === 0) this.dirtyChunks.add(`${cx},${cy},${cz - 1}`);
       if (lz === 15) this.dirtyChunks.add(`${cx},${cy},${cz + 1}`);
       this.syncLampVisual(x, y, z, type);
-      if (recordMod && !this._updatingRedstone) {
+      if (recordMod && !this.circuitSimulator.isUpdating && !this._suppressCircuitSideEffects) {
         if (type === REDSTONE_WIRE) {
           this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
           if (this.onWireAxisChange) this.onWireAxisChange(x, y, z, this.lastWireAxis);
@@ -594,7 +554,7 @@ export class World {
 
     // Trigger downhill water flow & redstone simulation in singleplayer
     this.syncLampVisual(x, y, z, type);
-    if (recordMod && !this._updatingRedstone) {
+    if (recordMod && !this.circuitSimulator.isUpdating && !this._suppressCircuitSideEffects) {
       if (type === REDSTONE_WIRE) {
         this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
       } else if (type === AIR) {
@@ -705,22 +665,23 @@ export class World {
     return next;
   }
 
-  getWireSteps(x, y, z, type) {
-    if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
-      const mode = this.wireAxes.get(`${x},${y},${z}`) || 'x';
-      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
-      return CARDINAL_STEPS.filter(([dir]) => ports.has(dir));
-    }
-    return CARDINAL_STEPS;
+  getCircuitAdapter() {
+    return {
+      minY: 0,
+      maxY: WORLD_HEIGHT - 1,
+      getBlock: (x, y, z) => this.getBlock(x, y, z),
+      setBlock: (x, y, z, type) => {
+        this.setBlock(x, y, z, type, true);
+      },
+      getWireMode: (x, y, z) => this.wireAxes.get(`${x},${y},${z}`) || 'x',
+      programmableBlocks: this.programmableConfigs,
+      onIgniteTnt: (x, y, z) => this.igniteTNT(x, y, z, 2.0)
+    };
   }
 
-  canWireConnectDir(oppDir, toX, toY, toZ, toType) {
-    if (toType === REDSTONE_WIRE || toType === REDSTONE_WIRE_ON) {
-      const mode = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
-      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
-      return ports.has(oppDir);
-    }
-    return true;
+  updateRedstoneNetwork(startX, startY, startZ) {
+    if (this.streamingMode) return;
+    this.circuitSimulator.updateNetwork(this.getCircuitAdapter(), startX, startY, startZ);
   }
 
   getLampColor(x, y, z) {
@@ -790,8 +751,8 @@ export class World {
     const rSq = radius * radius;
     const minY = this.streamingMode ? MIN_Y + 1 : 1;
     const maxY = this.streamingMode ? MAX_Y - 1 : WORLD_HEIGHT - 1;
-    const prevUpdating = this._updatingRedstone;
-    this._updatingRedstone = true;
+    const prevSuppress = this._suppressCircuitSideEffects;
+    this._suppressCircuitSideEffects = true;
     try {
       for (let dx = -rCeil; dx <= rCeil; dx++) {
         for (let dy = -rCeil; dy <= rCeil; dy++) {
@@ -812,110 +773,10 @@ export class World {
         }
       }
     } finally {
-      this._updatingRedstone = prevUpdating;
+      this._suppressCircuitSideEffects = prevSuppress;
     }
     this.updateRedstoneNetwork(cx, cy, cz);
     this.triggerExplosionEffects(cx, cy, cz, radius);
-  }
-
-  updateRedstoneNetwork(startX, startY, startZ, depth = 0) {
-    if (this.streamingMode) return;
-    if (this._updatingRedstone || depth > 8) return;
-    this._updatingRedstone = true;
-    const changedGates = [];
-    try {
-      const minY = 0;
-      const maxY = WORLD_HEIGHT - 1;
-      const sources = [];
-      const scanned = new Set();
-      const scanQ = [[startX, startY, startZ]];
-      scanned.add(`${startX},${startY},${startZ}`);
-      while (scanQ.length > 0 && scanned.size < 2048) {
-        const [cx, cy, cz] = scanQ.shift();
-        const b = this.getBlock(cx, cy, cz);
-        const key = `${cx},${cy},${cz}`;
-        const prog = this.programmableConfigs.get(key);
-        if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
-          sources.push([cx, cy, cz, 1000]);
-        }
-        const steps = this.getWireSteps(cx, cy, cz, b);
-        for (const [, dx, dy, dz, oppDir] of steps) {
-          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
-          if (ny < minY || ny > maxY) continue;
-          const nk = `${nx},${ny},${nz}`;
-          if (scanned.has(nk)) continue;
-          const nb = this.getBlock(nx, ny, nz);
-          if (isRedstoneConductive(nb) && this.canWireConnectDir(oppDir, nx, ny, nz, nb)) {
-            scanned.add(nk);
-            scanQ.push([nx, ny, nz]);
-          }
-        }
-      }
-
-      const powerMap = new Map();
-      const gateInputPowered = new Set();
-      const bfsQ = [];
-      for (const [sx, sy, sz, p] of sources) {
-        powerMap.set(`${sx},${sy},${sz}`, p);
-        bfsQ.push([sx, sy, sz, p]);
-      }
-      while (bfsQ.length > 0) {
-        const [cx, cy, cz, p] = bfsQ.shift();
-        if (p <= 1) continue;
-        const cb = this.getBlock(cx, cy, cz);
-        const steps = this.getWireSteps(cx, cy, cz, cb);
-        for (const [, dx, dy, dz, oppDir] of steps) {
-          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
-          if (ny < minY || ny > maxY) continue;
-          const nk = `${nx},${ny},${nz}`;
-          const nb = this.getBlock(nx, ny, nz);
-          if (!isRedstoneConductive(nb)) continue;
-          if (!this.canWireConnectDir(oppDir, nx, ny, nz, nb)) continue;
-          if (nb === PROGRAMMABLE_BLOCK) {
-            gateInputPowered.add(nk);
-          }
-          const nextP = p - 1;
-          if ((powerMap.get(nk) || 0) < nextP) {
-            powerMap.set(nk, nextP);
-            if (
-              nb === REDSTONE_WIRE ||
-              nb === REDSTONE_WIRE_ON ||
-              nb === LEVER_ON ||
-              nb === LEVER_OFF
-            ) {
-              bfsQ.push([nx, ny, nz, nextP]);
-            }
-          }
-        }
-      }
-
-      for (const key of scanned) {
-        const [bx, by, bz] = key.split(',').map(Number);
-        const b = this.getBlock(bx, by, bz);
-        const powered = (powerMap.get(key) || 0) > 0;
-        if (b === REDSTONE_WIRE && powered) this.setBlock(bx, by, bz, REDSTONE_WIRE_ON, true);
-        else if (b === REDSTONE_WIRE_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_WIRE, true);
-        else if (b === REDSTONE_LAMP_OFF && powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_ON, true);
-        else if (b === REDSTONE_LAMP_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_OFF, true);
-        else if (b === TNT && powered) this.igniteTNT(bx, by, bz, 2.0);
-        else if (b === PROGRAMMABLE_BLOCK) {
-          const cfg = this.programmableConfigs.get(key);
-          if (cfg && cfg.mode === 'gate') {
-            const hasExtInput = gateInputPowered.has(key);
-            const nextOut = cfg.gateType === 'NOT' ? !hasExtInput : hasExtInput;
-            if (cfg.outputOn !== nextOut) {
-              cfg.outputOn = nextOut;
-              changedGates.push([bx, by, bz]);
-            }
-          }
-        }
-      }
-    } finally {
-      this._updatingRedstone = false;
-    }
-    for (const [gx, gy, gz] of changedGates) {
-      this.updateRedstoneNetwork(gx, gy, gz, depth + 1);
-    }
   }
 
   harvestBerryBush(x, y, z) {
@@ -1020,14 +881,6 @@ export class World {
       mesh.material.dispose();
     }
     this.lampGlowMeshes.clear();
-    this.wireAxes.clear();
-    this.blockColors.clear();
-    this.programmableConfigs.clear();
-    for (const mesh of this.lampGlowMeshes.values()) {
-      this.group.remove(mesh);
-      mesh.material.dispose();
-    }
-    this.lampGlowMeshes.clear();
     this.dirtyChunks.clear();
     this.treePositions = [];
 
@@ -1077,7 +930,7 @@ export class World {
         }
       }
     }
-    this._updatingRedstone = true;
+    this._suppressCircuitSideEffects = true;
     try {
       if (Array.isArray(data.blocks)) {
         for (const entry of data.blocks) {
@@ -1087,7 +940,7 @@ export class World {
         }
       }
     } finally {
-      this._updatingRedstone = false;
+      this._suppressCircuitSideEffects = false;
     }
     this.berryTimers.clear();
     if (Array.isArray(data.berryTimers)) {
@@ -1472,7 +1325,6 @@ export class World {
   getGeometry(type) {
     if (this.geometryCache.has(type)) return this.geometryCache.get(type);
     if (type === 'wire_turn') {
-      if (this.geometryCache.has('wire_turn')) return this.geometryCache.get('wire_turn');
       const geo = new THREE.BoxGeometry(1, 1, 1);
       const uv = geo.attributes.uv;
       const faceTiles = [
@@ -1492,7 +1344,7 @@ export class World {
         for (let i = 0; i < 4; i++) {
           const idx = f * 4 + i;
           const ou = uv.getX(idx);
-          const ov = uv.getY(idx);
+          const ov = f === 3 ? 1 - uv.getY(idx) : uv.getY(idx);
           uv.setXY(idx, u0 + (u1 - u0) * ou, v0 + (v1 - v0) * ov);
         }
       }
@@ -1640,7 +1492,7 @@ export class World {
         if (isWire) {
           const mode = this.wireAxes.get(`${Math.floor(px)},${Math.floor(py)},${Math.floor(pz)}`) || 'x';
           if (mode === 'z') dummy.rotation.set(0, Math.PI / 2, 0);
-          else if (mode === 'y') dummy.rotation.set(Math.PI / 2, 0, 0);
+          else if (mode === 'y') dummy.rotation.set(0, 0, Math.PI / 2);
           else if (mode === 'es') dummy.rotation.set(0, -Math.PI / 2, 0);
           else if (mode === 'sw') dummy.rotation.set(0, Math.PI, 0);
           else if (mode === 'wn') dummy.rotation.set(0, Math.PI / 2, 0);
@@ -1838,21 +1690,8 @@ export class World {
         }
       }
     }
-    if (dt > 0 && !this.streamingMode && this.programmableConfigs.size > 0) {
-      for (const [key, cfg] of this.programmableConfigs) {
-        if (cfg.mode !== 'clock') continue;
-        cfg.timerAccum = (cfg.timerAccum || 0) + dt * 1000;
-        if (cfg.timerAccum >= (cfg.intervalMs || 1000)) {
-          cfg.timerAccum = 0;
-          cfg.outputOn = !cfg.outputOn;
-          const [bx, by, bz] = key.split(',').map(Number);
-          if (this.getBlock(bx, by, bz) === PROGRAMMABLE_BLOCK) {
-            this.updateRedstoneNetwork(bx, by, bz);
-          } else {
-            this.programmableConfigs.delete(key);
-          }
-        }
-      }
+    if (dt > 0 && !this.streamingMode) {
+      this.circuitSimulator.tickClocks(this.getCircuitAdapter(), dt);
     }
     // Regrow harvested berry bushes after their timer finishes
     if (dt > 0 && this.berryTimers.size > 0) {

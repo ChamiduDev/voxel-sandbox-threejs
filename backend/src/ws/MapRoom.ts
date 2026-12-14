@@ -6,17 +6,16 @@ import {
   WATER,
   OBSIDIAN,
   TNT,
-  LEVER_ON,
-  LEVER_OFF,
-  REDSTONE_WIRE,
-  REDSTONE_WIRE_ON,
-  REDSTONE_LAMP_OFF,
-  REDSTONE_LAMP_ON,
   PROGRAMMABLE_BLOCK,
-  GLOWING_LAMP,
   getSurfaceHeight,
 } from '../../../engine/src/world/TerrainGenerator.js';
-import { CARDINAL_STEPS, WIRE_PORTS, isValidWireMode } from '../../../engine/src/world/WireModes.js';
+import {
+  CircuitAdapter,
+  CircuitSimulator,
+  ProgrammableGateConfig,
+  isRedstoneConductive,
+} from '../../../engine/src/world/CircuitSimulator.js';
+import { isValidWireMode } from '../../../engine/src/world/WireModes.js';
 import { isDatabaseConnected, playersCol, PlayerSavedState, WorldDoc, worldsCol } from '../db/mongo.js';
 import {
   BedTelepadRecord,
@@ -66,13 +65,14 @@ export class MapRoom {
   private pendingExplosions: Array<{ x: number; y: number; z: number; radius: number }> = [];
   private pendingWireAxisChanges: Array<{ x: number; y: number; z: number; axis: string }> = [];
   private pendingLampColorChanges: Array<{ x: number; y: number; z: number; colorIdx: number }> = [];
+  private pendingProgrammableChanges: Array<ProgrammableGateConfig & { removed?: boolean }> = [];
   private waterFlowQueue: Array<{ x: number; y: number; z: number; depth: number }> = [];
   private waterFlowSeen = new Set<string>();
   private primedTnt = new Map<string, { x: number; y: number; z: number; explodeAtMs: number; playerId: string }>();
-  private programmableBlocks = new Map<string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean }>();
+  private programmableBlocks = new Map<string, ProgrammableGateConfig>();
   private wireAxes = new Map<string, string>();
   private blockColors = new Map<string, number>();
-  private _updatingRedstone = false;
+  private circuitSimulator = new CircuitSimulator();
 
   private seed = 1337;
   private blockStore = new SparseBlockStore();
@@ -191,6 +191,7 @@ export class MapRoom {
     this.programmableBlocks.clear();
     this.pendingWireAxisChanges.length = 0;
     this.pendingLampColorChanges.length = 0;
+    this.pendingProgrammableChanges.length = 0;
     if (Array.isArray(doc.beds)) {
       for (const bed of doc.beds) {
         if (bed && typeof bed.id === 'string' && Array.isArray(bed.cells)) {
@@ -349,6 +350,7 @@ export class MapRoom {
     this.programmableBlocks.clear();
     this.pendingWireAxisChanges.length = 0;
     this.pendingLampColorChanges.length = 0;
+    this.pendingProgrammableChanges.length = 0;
 
     // Clear saved player positions/inventories in MongoDB
     await playersCol().updateMany({}, { $unset: { savedState: '' }, $set: { updatedAt: new Date() } });
@@ -815,7 +817,20 @@ export class MapRoom {
         if (blockType === WATER) {
           this.enqueueWaterFlow(x, y, z, 0);
         } else if (blockType === AIR) {
-          this.programmableBlocks.delete(key);
+          if (this.programmableBlocks.delete(key)) {
+            this.pendingProgrammableChanges.push({
+              x,
+              y,
+              z,
+              mode: 'manual',
+              intervalMs: 1000,
+              gateType: 'OR',
+              actionType: 'redstone',
+              timerAccum: 0,
+              outputOn: false,
+              removed: true,
+            });
+          }
           this.primedTnt.delete(key);
           this.wireAxes.delete(key);
           this.blockColors.delete(key);
@@ -834,8 +849,8 @@ export class MapRoom {
           playerId,
           timestamp: Date.now(),
         });
-        if (!this._updatingRedstone) {
-          if (this.isRedstoneConductive(blockType)) {
+        if (!this.circuitSimulator.isUpdating) {
+          if (isRedstoneConductive(blockType)) {
             this.updateRedstoneNetwork(x, y, z);
           } else if (blockType === AIR) {
             for (const [nx, ny, nz] of [
@@ -843,7 +858,7 @@ export class MapRoom {
               [x, y + 1, z], [x, y - 1, z],
               [x, y, z + 1], [x, y, z - 1]
             ]) {
-              if (this.isRedstoneConductive(this.getBlockAt(nx, ny, nz))) {
+              if (isRedstoneConductive(this.getBlockAt(nx, ny, nz))) {
                 this.updateRedstoneNetwork(nx, ny, nz);
                 break;
               }
@@ -1035,7 +1050,7 @@ export class MapRoom {
       const z = Number(msg.z);
       if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z)) {
         const key = `${x},${y},${z}`;
-        this.programmableBlocks.set(key, {
+        const cfg: ProgrammableGateConfig = {
           x,
           y,
           z,
@@ -1045,7 +1060,9 @@ export class MapRoom {
           actionType: typeof msg.actionType === 'string' ? msg.actionType : 'redstone',
           timerAccum: 0,
           outputOn: Boolean(msg.outputOn),
-        });
+        };
+        this.programmableBlocks.set(key, cfg);
+        this.pendingProgrammableChanges.push({ ...cfg });
         this.dirty = true;
         this.updateRedstoneNetwork(x, y, z);
         void this.flushIfDirty();
@@ -1076,144 +1093,44 @@ export class MapRoom {
     }
   }
 
-  private isRedstoneConductive(type: number): boolean {
-    return (
-      type === REDSTONE_WIRE ||
-      type === REDSTONE_WIRE_ON ||
-      type === LEVER_OFF ||
-      type === LEVER_ON ||
-      type === REDSTONE_LAMP_OFF ||
-      type === REDSTONE_LAMP_ON ||
-      type === PROGRAMMABLE_BLOCK ||
-      type === TNT
-    );
+  private getCircuitAdapter(): CircuitAdapter {
+    return {
+      minY: MIN_Y,
+      maxY: MAX_Y - 1,
+      getBlock: (x, y, z) => this.getBlockAt(x, y, z),
+      setBlock: (x, y, z, type) => {
+        this.blockStore.set(x, y, z, type);
+        this.dirty = true;
+        this.pendingBlockChanges.push({
+          x,
+          y,
+          z,
+          type,
+          playerId: 'system',
+          timestamp: Date.now(),
+        });
+      },
+      getWireMode: (x, y, z) => this.wireAxes.get(`${x},${y},${z}`) || 'x',
+      programmableBlocks: this.programmableBlocks,
+      onIgniteTnt: (x, y, z) => {
+        const key = `${x},${y},${z}`;
+        if (!this.primedTnt.has(key)) {
+          this.primedTnt.set(key, { x, y, z, explodeAtMs: Date.now() + 2000, playerId: 'system' });
+        }
+      },
+      onGateChanged: (_key, cfg) => {
+        this.dirty = true;
+        this.pendingProgrammableChanges.push({ ...cfg });
+      },
+      onGateRemoved: (_key, cfg) => {
+        this.dirty = true;
+        this.pendingProgrammableChanges.push({ ...cfg, removed: true });
+      },
+    };
   }
 
-  private getWireSteps(x: number, y: number, z: number, type: number) {
-    if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
-      const mode = this.wireAxes.get(`${x},${y},${z}`) || 'x';
-      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
-      return CARDINAL_STEPS.filter(([dir]) => ports.has(dir));
-    }
-    return CARDINAL_STEPS;
-  }
-
-  private canWireConnectDir(oppDir: string, toX: number, toY: number, toZ: number, toType: number): boolean {
-    if (toType === REDSTONE_WIRE || toType === REDSTONE_WIRE_ON) {
-      const mode = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
-      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
-      return ports.has(oppDir);
-    }
-    return true;
-  }
-
-  private updateRedstoneNetwork(startX: number, startY: number, startZ: number, depth = 0): void {
-    if (this._updatingRedstone || depth > 8) return;
-    this._updatingRedstone = true;
-    const changedGates: Array<[number, number, number]> = [];
-    try {
-      const sources: Array<[number, number, number, number]> = [];
-      const scanned = new Set<string>();
-      const scanQ: Array<[number, number, number]> = [[startX, startY, startZ]];
-      scanned.add(`${startX},${startY},${startZ}`);
-      while (scanQ.length > 0 && scanned.size < 2048) {
-        const [cx, cy, cz] = scanQ.shift()!;
-        const b = this.getBlockAt(cx, cy, cz);
-        const key = `${cx},${cy},${cz}`;
-        const prog = this.programmableBlocks.get(key);
-        if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
-          sources.push([cx, cy, cz, 1000]);
-        }
-        const steps = this.getWireSteps(cx, cy, cz, b);
-        for (const [, dx, dy, dz, oppDir] of steps) {
-          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
-          if (ny < MIN_Y || ny >= MAX_Y) continue;
-          const nk = `${nx},${ny},${nz}`;
-          if (scanned.has(nk)) continue;
-          const nb = this.getBlockAt(nx, ny, nz);
-          if (this.isRedstoneConductive(nb) && this.canWireConnectDir(oppDir, nx, ny, nz, nb)) {
-            scanned.add(nk);
-            scanQ.push([nx, ny, nz]);
-          }
-        }
-      }
-
-      const powerMap = new Map<string, number>();
-      const gateInputPowered = new Set<string>();
-      const bfsQ: Array<[number, number, number, number]> = [];
-      for (const [sx, sy, sz, p] of sources) {
-        powerMap.set(`${sx},${sy},${sz}`, p);
-        bfsQ.push([sx, sy, sz, p]);
-      }
-      while (bfsQ.length > 0) {
-        const [cx, cy, cz, p] = bfsQ.shift()!;
-        if (p <= 1) continue;
-        const cb = this.getBlockAt(cx, cy, cz);
-        const steps = this.getWireSteps(cx, cy, cz, cb);
-        for (const [, dx, dy, dz, oppDir] of steps) {
-          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
-          if (ny < MIN_Y || ny >= MAX_Y) continue;
-          const nk = `${nx},${ny},${nz}`;
-          const nb = this.getBlockAt(nx, ny, nz);
-          if (!this.isRedstoneConductive(nb)) continue;
-          if (!this.canWireConnectDir(oppDir, nx, ny, nz, nb)) continue;
-          if (nb === PROGRAMMABLE_BLOCK) {
-            gateInputPowered.add(nk);
-          }
-          const nextP = p - 1;
-          if ((powerMap.get(nk) || 0) < nextP) {
-            powerMap.set(nk, nextP);
-            if (
-              nb === REDSTONE_WIRE ||
-              nb === REDSTONE_WIRE_ON ||
-              nb === LEVER_ON ||
-              nb === LEVER_OFF
-            ) {
-              bfsQ.push([nx, ny, nz, nextP]);
-            }
-          }
-        }
-      }
-
-      const now = Date.now();
-      for (const key of scanned) {
-        const [bx, by, bz] = key.split(',').map(Number);
-        const b = this.getBlockAt(bx, by, bz);
-        const powered = (powerMap.get(key) || 0) > 0;
-        let nextType: number | null = null;
-        if (b === REDSTONE_WIRE && powered) nextType = REDSTONE_WIRE_ON;
-        else if (b === REDSTONE_WIRE_ON && !powered) nextType = REDSTONE_WIRE;
-        else if (b === REDSTONE_LAMP_OFF && powered) nextType = REDSTONE_LAMP_ON;
-        else if (b === REDSTONE_LAMP_ON && !powered) nextType = REDSTONE_LAMP_OFF;
-        else if (b === TNT && powered) {
-          if (!this.primedTnt.has(key)) {
-            this.primedTnt.set(key, { x: bx, y: by, z: bz, explodeAtMs: now + 2000, playerId: 'system' });
-          }
-        } else if (b === PROGRAMMABLE_BLOCK) {
-          const cfg = this.programmableBlocks.get(key);
-          if (cfg && cfg.mode === 'gate') {
-            const hasExtInput = gateInputPowered.has(key);
-            const nextOut = cfg.gateType === 'NOT' ? !hasExtInput : hasExtInput;
-            if (cfg.outputOn !== nextOut) {
-              cfg.outputOn = nextOut;
-              this.dirty = true;
-              changedGates.push([bx, by, bz]);
-            }
-          }
-        }
-
-        if (nextType !== null) {
-          this.blockStore.set(bx, by, bz, nextType);
-          this.dirty = true;
-          this.pendingBlockChanges.push({ x: bx, y: by, z: bz, type: nextType, playerId: 'system', timestamp: now });
-        }
-      }
-    } finally {
-      this._updatingRedstone = false;
-    }
-    for (const [gx, gy, gz] of changedGates) {
-      this.updateRedstoneNetwork(gx, gy, gz, depth + 1);
-    }
+  private updateRedstoneNetwork(startX: number, startY: number, startZ: number): void {
+    this.circuitSimulator.updateNetwork(this.getCircuitAdapter(), startX, startY, startZ);
   }
 
   private getBlockAt(x: number, y: number, z: number): number {
@@ -1363,22 +1280,7 @@ export class MapRoom {
         }
       }
     }
-    if (this.programmableBlocks.size > 0) {
-      for (const [key, cfg] of this.programmableBlocks.entries()) {
-        if (cfg.mode !== 'clock') continue;
-        cfg.timerAccum = (cfg.timerAccum || 0) + dt * 1000;
-        if (cfg.timerAccum >= (cfg.intervalMs || 1000)) {
-          cfg.timerAccum = 0;
-          cfg.outputOn = !cfg.outputOn;
-          this.dirty = true;
-          if (this.getBlockAt(cfg.x, cfg.y, cfg.z) === PROGRAMMABLE_BLOCK) {
-            this.updateRedstoneNetwork(cfg.x, cfg.y, cfg.z);
-          } else {
-            this.programmableBlocks.delete(key);
-          }
-        }
-      }
-    }
+    this.circuitSimulator.tickClocks(this.getCircuitAdapter(), dt);
 
     const allPlayers: LivePlayerState[] = [];
     let sumX = 0;
@@ -1559,6 +1461,7 @@ export class MapRoom {
         explosions: this.pendingExplosions,
         wireAxisChanges: this.pendingWireAxisChanges,
         lampColorChanges: this.pendingLampColorChanges,
+        programmableChanges: this.pendingProgrammableChanges,
       });
     }
 
@@ -1568,6 +1471,7 @@ export class MapRoom {
     this.pendingExplosions.length = 0;
     this.pendingWireAxisChanges.length = 0;
     this.pendingLampColorChanges.length = 0;
+    this.pendingProgrammableChanges.length = 0;
     this.removedDropIds.length = 0;
   }
 

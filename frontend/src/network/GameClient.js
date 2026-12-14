@@ -839,6 +839,17 @@ export class GameClient {
         }
       }
 
+      if (Array.isArray(msg.programmableChanges) && msg.programmableChanges.length > 0 && this.world?.programmableConfigs) {
+        for (const pc of msg.programmableChanges) {
+          const key = `${pc.x},${pc.y},${pc.z}`;
+          if (pc.removed) {
+            this.world.programmableConfigs.delete(key);
+          } else {
+            this.world.programmableConfigs.set(key, pc);
+          }
+        }
+      }
+
       // Remove players that left interest radius, died, or disconnected
       for (const [id, rp] of this.remotePlayers.entries()) {
         if (!seenIds.has(id)) {
