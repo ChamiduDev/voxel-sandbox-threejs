@@ -51,6 +51,7 @@ export const LEVER_ON: number;
 export const REDSTONE_LAMP_OFF: number;
 export const REDSTONE_LAMP_ON: number;
 export const PROGRAMMABLE_BLOCK: number;
+export const GLOWING_LAMP: number;
 
 export type BiomeType = 'plains' | 'forest' | 'mountains' | 'canyon' | 'desert' | 'lake';
 

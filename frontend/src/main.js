@@ -236,6 +236,10 @@ const programmableUI = new ProgrammableBlockUI({
 
 interaction.onOpenProgrammable = (x, y, z) => programmableUI.open(x, y, z);
 
+world.onTntIgnite = (x, y, z) => {
+  if (gameClient.connected) gameClient.sendTntIgnite(x, y, z);
+};
+
 world.onExplosion = (ex, ey, ez, radius) => {
   interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xff7722, 26, 0.9, 1.4, 0.8);
   const dx = player.position.x - (ex + 0.5);
@@ -245,7 +249,7 @@ world.onExplosion = (ex, ey, ez, radius) => {
   if (dist < radius + 1.5 && !player.dead) {
     const falloff = Math.max(0.2, 1 - dist / (radius + 1.5));
     const dmg = Math.round(12 * falloff);
-    if (dmg > 0) player.damage(dmg, { knockback: new THREE.Vector3(dx, 0.6, dz).normalize().multiplyScalar(8 * falloff) });
+    if (dmg > 0) player.takeDamage(dmg, new THREE.Vector3(dx, 0.6, dz).normalize().multiplyScalar(1.6 * falloff));
   }
 };
 
@@ -994,7 +998,7 @@ function animate() {
   interaction.update(dt);
   mobManager.update(dt);
   world.update(dt);
-  world.updateLOD(player.position.x, player.position.z);
+  world.updateLOD(player.position.x, player.position.z, player.position.y);
   environment.update(dt, player.position);
   world.syncGrassEnvironment(environment.sunLight, environment.rainAmount);
 

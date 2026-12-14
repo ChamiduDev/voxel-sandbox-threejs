@@ -66,6 +66,18 @@ export const LEVER_ON = 47;
 export const REDSTONE_LAMP_OFF = 48;
 export const REDSTONE_LAMP_ON = 49;
 export const PROGRAMMABLE_BLOCK = 50;
+export const GLOWING_LAMP = 51;
+
+export const LAMP_PALETTE = [
+  { name: 'Warm White', hex: 0xffe49e },
+  { name: 'Red',        hex: 0xff4d4d },
+  { name: 'Orange',     hex: 0xff9436 },
+  { name: 'Yellow',     hex: 0xffe838 },
+  { name: 'Green',      hex: 0x4ade80 },
+  { name: 'Cyan',       hex: 0x38bdf8 },
+  { name: 'Blue',       hex: 0x6366f1 },
+  { name: 'Purple',     hex: 0xe879f9 }
+];
 
 export function isDoorBlock(type) {
   return type === DOOR_BOTTOM || type === DOOR_TOP || type === DOOR_BOTTOM_OPEN || type === DOOR_TOP_OPEN;
@@ -144,9 +156,10 @@ export const BLOCK_DEFS = {
   [REDSTONE_WIRE_ON]: { name: 'Redstone Wire (On)',top:'redstone_wire_on', side: 'redstone_wire_on', bottom: 'redstone_wire_on', hardness: 0.25, solid: true,  opaque: true,  color: 0xfa3024 },
   [LEVER_OFF]:        { name: 'Lever Switch',     top: 'lever_off',        side: 'lever_off',        bottom: 'cobblestone',      hardness: 0.45, solid: true,  opaque: true,  color: 0x727478 },
   [LEVER_ON]:         { name: 'Lever Switch (On)',top: 'lever_on',         side: 'lever_on',         bottom: 'cobblestone',      hardness: 0.45, solid: true,  opaque: true,  color: 0xee3e2a },
-  [REDSTONE_LAMP_OFF]:{ name: 'Redstone Lamp',    top: 'redstone_lamp_off',side: 'redstone_lamp_off',bottom: 'redstone_lamp_off',hardness: 0.65, solid: true,  opaque: true,  color: 0x805c36 },
+  [REDSTONE_LAMP_OFF]:{ name: 'Redstone Lamp',    top: 'redstone_lamp_off',side: 'redstone_lamp_off',bottom: 'redstone_lamp_off',hardness: 0.65, solid: true,  opaque: true,  color: 0x16181e },
   [REDSTONE_LAMP_ON]: { name: 'Redstone Lamp (On)',top:'redstone_lamp_on', side: 'redstone_lamp_on', bottom: 'redstone_lamp_on', hardness: 0.65, solid: true,  opaque: true,  color: 0xffe080 },
-  [PROGRAMMABLE_BLOCK]:{name: 'Programmable Gate',top: 'programmable_block',side:'programmable_block',bottom:'programmable_block',hardness:1.20,solid:true, opaque: true,  color: 0x38daf5 }
+  [PROGRAMMABLE_BLOCK]:{name: 'Programmable Gate',top: 'programmable_block',side:'programmable_block',bottom:'programmable_block',hardness:1.20,solid:true, opaque: true,  color: 0x38daf5 },
+  [GLOWING_LAMP]:     { name: 'Glowing Lamp',     top: 'glowing_lamp',     side: 'glowing_lamp',     bottom: 'glowing_lamp',     hardness: 0.65, solid: true,  opaque: true,  color: 0xffe49e }
 };
 
 /* ------------------------------------------------------------------ */
@@ -272,7 +285,18 @@ export class World {
     this.waterTickAccum = 0;
     this.primedTnt = new Map();
     this.programmableConfigs = new Map();
+    this.blockColors = new Map();
+    this.lampGlowMeshes = new Map();
+    this._lampGlowGeo = new THREE.BoxGeometry(1.012, 1.012, 1.012);
+    this.lampLights = Array.from({ length: 12 }, () => {
+      const l = new THREE.PointLight(0xffe49e, 0, 14, 1.6);
+      l.visible = false;
+      this.scene.add(l);
+      return l;
+    });
+    this._updatingRedstone = false;
     this.onExplosion = null;
+    this.onTntIgnite = null;
     this.treePositions = [];
     this.seed = 0;
 
@@ -482,6 +506,10 @@ export class World {
       if (ly === 15) this.dirtyChunks.add(`${cx},${cy + 1},${cz}`);
       if (lz === 0) this.dirtyChunks.add(`${cx},${cy},${cz - 1}`);
       if (lz === 15) this.dirtyChunks.add(`${cx},${cy},${cz + 1}`);
+      this.syncLampVisual(x, y, z, type);
+      if (recordMod && !this._updatingRedstone) {
+        this.triggerRedstoneAround(x, y, z, type);
+      }
       return true;
     }
     if (x < 0 || z < 0 || x >= this.worldSize || z >= this.worldSize || y < 0 || y >= WORLD_HEIGHT) return false;
@@ -509,6 +537,10 @@ export class World {
     if (lz === 15) this.markDirty(cx, cz + 1);
 
     // Trigger downhill water flow simulation in singleplayer
+    this.syncLampVisual(x, y, z, type);
+    if (recordMod && !this._updatingRedstone) {
+      this.triggerRedstoneAround(x, y, z, type);
+    }
     if (recordMod && !this.streamingMode) {
       if (type === WATER) {
         this.enqueueWaterFlow(x, y, z, 0);
@@ -575,11 +607,77 @@ export class World {
     this.enqueueWaterFlow(startX, startY, startZ, 0);
   }
 
+  triggerRedstoneAround(x, y, z, type) {
+    if (isRedstoneConductive(type)) {
+      this.updateRedstoneNetwork(x, y, z);
+      return;
+    }
+    if (type === AIR) {
+      const nbs = [
+        [x + 1, y, z], [x - 1, y, z],
+        [x, y + 1, z], [x, y - 1, z],
+        [x, y, z + 1], [x, y, z - 1]
+      ];
+      for (const [nx, ny, nz] of nbs) {
+        if (isRedstoneConductive(this.getBlock(nx, ny, nz))) {
+          this.updateRedstoneNetwork(nx, ny, nz);
+          return;
+        }
+      }
+    }
+  }
+
+  getLampColor(x, y, z) {
+    const idx = this.blockColors.get(`${x},${y},${z}`) || 0;
+    return LAMP_PALETTE[idx % LAMP_PALETTE.length];
+  }
+
+  cycleLampColor(x, y, z) {
+    const key = `${x},${y},${z}`;
+    const next = ((this.blockColors.get(key) || 0) + 1) % LAMP_PALETTE.length;
+    this.blockColors.set(key, next);
+    const type = this.getBlock(x, y, z);
+    this.syncLampVisual(x, y, z, type);
+    return LAMP_PALETTE[next];
+  }
+
+  syncLampVisual(x, y, z, type) {
+    const key = `${x},${y},${z}`;
+    const existing = this.lampGlowMeshes.get(key);
+    const isLit = type === REDSTONE_LAMP_ON || type === GLOWING_LAMP;
+    if (!isLit) {
+      if (existing) {
+        this.group.remove(existing);
+        existing.material.dispose();
+        this.lampGlowMeshes.delete(key);
+      }
+      if (type === AIR) this.blockColors.delete(key);
+      return;
+    }
+    const colorEntry = this.getLampColor(x, y, z);
+    if (existing) {
+      existing.material.color.setHex(colorEntry.hex);
+    } else {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorEntry.hex,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(this._lampGlowGeo, mat);
+      mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+      mesh.raycast = () => {};
+      this.group.add(mesh);
+      this.lampGlowMeshes.set(key, mesh);
+    }
+  }
+
   igniteTNT(x, y, z, fuse = 2.5) {
     const key = `${x},${y},${z}`;
     if (this.primedTnt.has(key)) return false;
     if (this.getBlock(x, y, z) !== TNT) return false;
     this.primedTnt.set(key, { x, y, z, fuse });
+    if (this.onTntIgnite) this.onTntIgnite(x, y, z);
     return true;
   }
 
@@ -610,86 +708,97 @@ export class World {
   }
 
   updateRedstoneNetwork(startX, startY, startZ) {
-    // Find all power sources within 18 blocks of (startX, startY, startZ)
-    const minY = this.streamingMode ? MIN_Y : 0;
-    const maxY = this.streamingMode ? MAX_Y - 1 : WORLD_HEIGHT - 1;
-    const sources = [];
-    const scanned = new Set();
-    const scanQ = [[startX, startY, startZ]];
-    scanned.add(`${startX},${startY},${startZ}`);
-    while (scanQ.length > 0 && scanned.size < 512) {
-      const [cx, cy, cz] = scanQ.shift();
-      const b = this.getBlock(cx, cy, cz);
-      const key = `${cx},${cy},${cz}`;
-      const prog = this.programmableConfigs.get(key);
-      if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
-        sources.push([cx, cy, cz, 15]);
-      }
-      const nbs = [
-        [cx + 1, cy, cz], [cx - 1, cy, cz],
-        [cx, cy + 1, cz], [cx, cy - 1, cz],
-        [cx, cy, cz + 1], [cx, cy, cz - 1]
-      ];
-      for (const [nx, ny, nz] of nbs) {
-        if (ny < minY || ny > maxY) continue;
-        const nk = `${nx},${ny},${nz}`;
-        if (scanned.has(nk)) continue;
-        const nb = this.getBlock(nx, ny, nz);
-        if (isRedstoneConductive(nb)) {
-          scanned.add(nk);
-          scanQ.push([nx, ny, nz]);
+    if (this._updatingRedstone) return;
+    this._updatingRedstone = true;
+    try {
+      const minY = this.streamingMode ? MIN_Y : 0;
+      const maxY = this.streamingMode ? MAX_Y - 1 : WORLD_HEIGHT - 1;
+      const sources = [];
+      const scanned = new Set();
+      const scanQ = [[startX, startY, startZ]];
+      scanned.add(`${startX},${startY},${startZ}`);
+      while (scanQ.length > 0 && scanned.size < 2048) {
+        const [cx, cy, cz] = scanQ.shift();
+        const b = this.getBlock(cx, cy, cz);
+        const key = `${cx},${cy},${cz}`;
+        const prog = this.programmableConfigs.get(key);
+        if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
+          sources.push([cx, cy, cz, 64]);
         }
-      }
-    }
-
-    const powerMap = new Map();
-    const bfsQ = [];
-    for (const [sx, sy, sz, p] of sources) {
-      powerMap.set(`${sx},${sy},${sz}`, p);
-      bfsQ.push([sx, sy, sz, p]);
-    }
-    while (bfsQ.length > 0) {
-      const [cx, cy, cz, p] = bfsQ.shift();
-      if (p <= 1) continue;
-      const nbs = [
-        [cx + 1, cy, cz], [cx - 1, cy, cz],
-        [cx, cy + 1, cz], [cx, cy - 1, cz],
-        [cx, cy, cz + 1], [cx, cy, cz - 1]
-      ];
-      for (const [nx, ny, nz] of nbs) {
-        if (ny < minY || ny > maxY) continue;
-        const nk = `${nx},${ny},${nz}`;
-        const nb = this.getBlock(nx, ny, nz);
-        if (!isRedstoneConductive(nb)) continue;
-        const nextP = p - 1;
-        if ((powerMap.get(nk) || 0) < nextP) {
-          powerMap.set(nk, nextP);
-          if (nb === REDSTONE_WIRE || nb === REDSTONE_WIRE_ON || nb === LEVER_ON || nb === LEVER_OFF) {
-            bfsQ.push([nx, ny, nz, nextP]);
+        const nbs = [
+          [cx + 1, cy, cz], [cx - 1, cy, cz],
+          [cx, cy + 1, cz], [cx, cy - 1, cz],
+          [cx, cy, cz + 1], [cx, cy, cz - 1]
+        ];
+        for (const [nx, ny, nz] of nbs) {
+          if (ny < minY || ny > maxY) continue;
+          const nk = `${nx},${ny},${nz}`;
+          if (scanned.has(nk)) continue;
+          const nb = this.getBlock(nx, ny, nz);
+          if (isRedstoneConductive(nb)) {
+            scanned.add(nk);
+            scanQ.push([nx, ny, nz]);
           }
         }
       }
-    }
 
-    for (const key of scanned) {
-      const [bx, by, bz] = key.split(',').map(Number);
-      const b = this.getBlock(bx, by, bz);
-      const powered = (powerMap.get(key) || 0) > 0;
-      if (b === REDSTONE_WIRE && powered) this.setBlock(bx, by, bz, REDSTONE_WIRE_ON, true);
-      else if (b === REDSTONE_WIRE_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_WIRE, true);
-      else if (b === REDSTONE_LAMP_OFF && powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_ON, true);
-      else if (b === REDSTONE_LAMP_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_OFF, true);
-      else if (b === TNT && powered) this.igniteTNT(bx, by, bz, 2.5);
-      else if (b === PROGRAMMABLE_BLOCK) {
-        const cfg = this.programmableConfigs.get(key);
-        if (cfg && cfg.mode === 'gate') {
-          const nextOut = cfg.gateType === 'NOT' ? !powered : powered;
-          if (cfg.outputOn !== nextOut) {
-            cfg.outputOn = nextOut;
-            setTimeout(() => this.updateRedstoneNetwork(bx, by, bz), 50);
+      const powerMap = new Map();
+      const bfsQ = [];
+      for (const [sx, sy, sz, p] of sources) {
+        powerMap.set(`${sx},${sy},${sz}`, p);
+        bfsQ.push([sx, sy, sz, p]);
+      }
+      while (bfsQ.length > 0) {
+        const [cx, cy, cz, p] = bfsQ.shift();
+        if (p <= 1) continue;
+        const nbs = [
+          [cx + 1, cy, cz], [cx - 1, cy, cz],
+          [cx, cy + 1, cz], [cx, cy - 1, cz],
+          [cx, cy, cz + 1], [cx, cy, cz - 1]
+        ];
+        for (const [nx, ny, nz] of nbs) {
+          if (ny < minY || ny > maxY) continue;
+          const nk = `${nx},${ny},${nz}`;
+          const nb = this.getBlock(nx, ny, nz);
+          if (!isRedstoneConductive(nb)) continue;
+          const nextP = p - 1;
+          if ((powerMap.get(nk) || 0) < nextP) {
+            powerMap.set(nk, nextP);
+            if (
+              nb === REDSTONE_WIRE ||
+              nb === REDSTONE_WIRE_ON ||
+              nb === LEVER_ON ||
+              nb === LEVER_OFF ||
+              nb === PROGRAMMABLE_BLOCK
+            ) {
+              bfsQ.push([nx, ny, nz, nextP]);
+            }
           }
         }
       }
+
+      for (const key of scanned) {
+        const [bx, by, bz] = key.split(',').map(Number);
+        const b = this.getBlock(bx, by, bz);
+        const powered = (powerMap.get(key) || 0) > 0;
+        if (b === REDSTONE_WIRE && powered) this.setBlock(bx, by, bz, REDSTONE_WIRE_ON, true);
+        else if (b === REDSTONE_WIRE_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_WIRE, true);
+        else if (b === REDSTONE_LAMP_OFF && powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_ON, true);
+        else if (b === REDSTONE_LAMP_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_OFF, true);
+        else if (b === TNT && powered) this.igniteTNT(bx, by, bz, 2.5);
+        else if (b === PROGRAMMABLE_BLOCK) {
+          const cfg = this.programmableConfigs.get(key);
+          if (cfg && cfg.mode === 'gate') {
+            const nextOut = cfg.gateType === 'NOT' ? !powered : powered;
+            if (cfg.outputOn !== nextOut) {
+              cfg.outputOn = nextOut;
+              setTimeout(() => this.updateRedstoneNetwork(bx, by, bz), 30);
+            }
+          }
+        }
+      }
+    } finally {
+      this._updatingRedstone = false;
     }
   }
 
@@ -1423,7 +1532,7 @@ export class World {
     this.stylizedWater.triggerRipple(x, z);
   }
 
-  updateLOD(playerX, playerZ) {
+  updateLOD(playerX, playerZ, playerY = 16) {
     this.grassBlades.uniforms.uPlayerPos.value.set(playerX, 0, playerZ);
     const maxDistSq = 44 * 44;
     const iter = this.streamingMode ? this.streamingChunks.values() : this.chunks;
@@ -1435,6 +1544,35 @@ export class World {
       const dx = cx - playerX;
       const dz = cz - playerZ;
       grassMesh.visible = dx * dx + dz * dz <= maxDistSq;
+    }
+
+    // Position pooled PointLights on the nearest lit lamps
+    if (this.lampGlowMeshes.size === 0) {
+      for (const l of this.lampLights) l.visible = false;
+    } else {
+      const nearest = [];
+      for (const [key, mesh] of this.lampGlowMeshes) {
+        const dx = mesh.position.x - playerX;
+        const dy = mesh.position.y - playerY;
+        const dz = mesh.position.z - playerZ;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq <= 42 * 42) {
+          nearest.push({ key, pos: mesh.position, color: mesh.material.color, dSq });
+        }
+      }
+      nearest.sort((a, b) => a.dSq - b.dSq);
+      for (let i = 0; i < this.lampLights.length; i++) {
+        const l = this.lampLights[i];
+        const entry = nearest[i];
+        if (entry) {
+          l.visible = true;
+          l.position.copy(entry.pos);
+          l.color.copy(entry.color);
+          l.intensity = 2.6;
+        } else {
+          l.visible = false;
+        }
+      }
     }
   }
 
@@ -1459,7 +1597,7 @@ export class World {
         }
       }
     }
-    if (dt > 0 && !this.streamingMode && this.programmableConfigs.size > 0) {
+    if (dt > 0 && this.programmableConfigs.size > 0) {
       for (const [key, cfg] of this.programmableConfigs) {
         if (cfg.mode !== 'clock') continue;
         cfg.timerAccum = (cfg.timerAccum || 0) + dt * 1000;

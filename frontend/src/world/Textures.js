@@ -65,7 +65,8 @@ export const TILES = {
   lever_on:            [6, 4],
   redstone_lamp_off:   [6, 5],
   redstone_lamp_on:    [7, 0],
-  programmable_block:  [7, 1]
+  programmable_block:  [7, 1],
+  glowing_lamp:        [7, 2]
 };
 
 /* ------------------------------------------------------------------ */
@@ -764,10 +765,10 @@ function paintTile(ctx, name, gx, gy, rng) {
     case 'redstone_wire_off': {
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
-          const v = (R() - 0.5) * 12;
-          const cross = (x >= 6 && x <= 9) || (y >= 6 && y <= 9);
-          if (cross) px(x, y, 112 + v, 18, 18);
-          else px(x, y, 64 + v, 62 + v, 66 + v);
+          const v = (R() - 0.5) * 10;
+          const cross = (x >= 7 && x <= 8) || (y >= 7 && y <= 8);
+          if (cross) px(x, y, 74 + v * 0.4, 22, 22);
+          else px(x, y, 72 + v, 72 + v, 76 + v);
         }
       }
       break;
@@ -775,10 +776,10 @@ function paintTile(ctx, name, gx, gy, rng) {
     case 'redstone_wire_on': {
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
-          const v = (R() - 0.5) * 12;
-          const cross = (x >= 6 && x <= 9) || (y >= 6 && y <= 9);
-          if (cross) px(x, y, 250, 48 + v, 36);
-          else px(x, y, 72 + v, 58 + v, 60 + v);
+          const v = (R() - 0.5) * 10;
+          const cross = (x >= 7 && x <= 8) || (y >= 7 && y <= 8);
+          if (cross) px(x, y, 184, 42 + v * 0.4, 34);
+          else px(x, y, 74 + v, 68 + v, 70 + v);
         }
       }
       break;
@@ -806,10 +807,10 @@ function paintTile(ctx, name, gx, gy, rng) {
     case 'redstone_lamp_off': {
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
-          const v = (R() - 0.5) * 12;
-          const border = x === 0 || x === 15 || y === 0 || y === 15 || (x === y) || (x + y === 15);
-          if (border) px(x, y, 78 + v, 52 + v, 36 + v);
-          else px(x, y, 128 + v, 92 + v, 54 + v);
+          const v = (R() - 0.5) * 6;
+          const border = x <= 1 || x >= 14 || y <= 1 || y >= 14 || x === y || x + y === 15;
+          if (border) px(x, y, 12 + v, 13 + v, 16 + v);
+          else px(x, y, 22 + v, 24 + v, 30 + v);
         }
       }
       break;
@@ -817,10 +818,23 @@ function paintTile(ctx, name, gx, gy, rng) {
     case 'redstone_lamp_on': {
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
-          const v = (R() - 0.5) * 12;
+          const v = (R() - 0.5) * 10;
           const border = x === 0 || x === 15 || y === 0 || y === 15;
-          if (border) px(x, y, 142 + v, 98 + v, 44 + v);
-          else px(x, y, 255, 224 + v * 0.5, 128 + v);
+          if (border) px(x, y, 70 + v, 72 + v, 78 + v);
+          else px(x, y, 246 + v * 0.3, 246 + v * 0.3, 240 + v * 0.3);
+        }
+      }
+      break;
+    }
+    case 'glowing_lamp': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 10;
+          const frame = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+          const cross = (x === 7 || x === 8 || y === 7 || y === 8) && x >= 3 && x <= 12 && y >= 3 && y <= 12;
+          if (frame) px(x, y, 42 + v, 46 + v, 56 + v);
+          else if (cross) px(x, y, 255, 255, 250);
+          else px(x, y, 232 + v * 0.5, 236 + v * 0.5, 224 + v * 0.5);
         }
       }
       break;

@@ -29,7 +29,10 @@ import {
   LEVER_ON,
   REDSTONE_WIRE,
   REDSTONE_WIRE_ON,
+  REDSTONE_LAMP_OFF,
+  REDSTONE_LAMP_ON,
   PROGRAMMABLE_BLOCK,
+  GLOWING_LAMP,
   isDoorBlock,
   isBedBlock,
   isCraftingTableBlock,
@@ -575,6 +578,11 @@ export class BlockInteraction {
       }
       return true;
     }
+    if (t.type === REDSTONE_LAMP_OFF || t.type === REDSTONE_LAMP_ON || t.type === GLOWING_LAMP) {
+      const color = this.world.cycleLampColor(t.x, t.y, t.z);
+      this.hud.showToast(`Lamp Color: ${color.name}`, 1.2);
+      return true;
+    }
     return false;
   }
 
@@ -606,6 +614,23 @@ export class BlockInteraction {
   }
 
   getInteractionPrompt(nearestNpc = null) {
+    if (this.target && this.target.type === TNT) {
+      return { badge: 'TNT', badgeClass: 'locked', lines: ['[E] Ignite TNT (2.5s fuse)'] };
+    }
+    if (this.target && (this.target.type === LEVER_OFF || this.target.type === LEVER_ON)) {
+      return {
+        badge: this.target.type === LEVER_ON ? 'LEVER: ON' : 'LEVER: OFF',
+        badgeClass: this.target.type === LEVER_ON ? 'unlocked' : 'locked',
+        lines: ['[E] Toggle Switch']
+      };
+    }
+    if (this.target && this.target.type === PROGRAMMABLE_BLOCK) {
+      return { badge: 'PROGRAMMABLE GATE', badgeClass: 'unlocked', lines: ['[E] Configure Clock / Logic'] };
+    }
+    if (this.target && (this.target.type === REDSTONE_LAMP_OFF || this.target.type === REDSTONE_LAMP_ON || this.target.type === GLOWING_LAMP)) {
+      const color = this.world.getLampColor(this.target.x, this.target.y, this.target.z);
+      return { badge: `LAMP (${color.name.toUpperCase()})`, badgeClass: 'unlocked', lines: ['[E] Change Lamp Color'] };
+    }
     if (this.target && isCraftingTableBlock(this.target.type)) {
       return {
         badge: 'CRAFTING TABLE',
@@ -871,11 +896,6 @@ export class BlockInteraction {
       if (typeof this.onOpenCraftingTable === 'function') {
         this.onOpenCraftingTable();
       }
-      return;
-    }
-
-    // 1d. Interact with TNT, Lever, or Programmable Block
-    if (this.interactSpecialAtTarget()) {
       return;
     }
 

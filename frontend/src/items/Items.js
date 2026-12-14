@@ -21,7 +21,8 @@ import {
   REDSTONE_WIRE,
   LEVER_OFF,
   REDSTONE_LAMP_OFF,
-  PROGRAMMABLE_BLOCK
+  PROGRAMMABLE_BLOCK,
+  GLOWING_LAMP
 } from '../world/World.js';
 
 export const TOOL_PICKAXE = 'tool_pickaxe';
@@ -307,6 +308,18 @@ export const CRAFTING_RECIPES = [
     note: 'Press [E] to program Clock, Logic Gate, Delay, or Trigger'
   },
   {
+    id: 'craft_glowing_lamp',
+    title: 'Glowing Lamp',
+    category: 'logic',
+    ingredients: [
+      { item: GLASS, count: 1 },
+      { item: GOLD_ORE, count: 1 },
+      { item: COAL_ORE, count: 1 }
+    ],
+    output: { item: GLOWING_LAMP, count: 2 },
+    note: 'Always-lit area lamp — press [E] to cycle color'
+  },
+  {
     id: 'cook_meat_wood',
     title: 'Cook Meat (Wood Fire)',
     category: 'food',
@@ -359,7 +372,8 @@ export function getItemCategory(item) {
     item === REDSTONE_WIRE ||
     item === LEVER_OFF ||
     item === REDSTONE_LAMP_OFF ||
-    item === PROGRAMMABLE_BLOCK
+    item === PROGRAMMABLE_BLOCK ||
+    item === GLOWING_LAMP
   ) {
     return 'logic';
   }
