@@ -241,6 +241,10 @@ world.onTntIgnite = (x, y, z) => {
   if (gameClient.connected) gameClient.sendTntIgnite(x, y, z);
 };
 
+world.onWireAxisChange = (x, y, z, axis) => {
+  if (gameClient.connected) gameClient.sendWireAxis(x, y, z, axis);
+};
+
 world.onTntFuseTick = (tx, ty, tz) => {
   interaction.particles.spawn(tx + 0.5, ty + 1.05, tz + 0.5, 0xffaa33, 3, 0.2, 0.55, 0.45);
   interaction.particles.spawn(tx + 0.5, ty + 1.1, tz + 0.5, 0x333333, 2, 0.15, 0.4, 0.5);

@@ -13,6 +13,7 @@ import {
   REDSTONE_LAMP_OFF,
   REDSTONE_LAMP_ON,
   PROGRAMMABLE_BLOCK,
+  GLOWING_LAMP,
   getSurfaceHeight,
 } from '../../../engine/src/world/TerrainGenerator.js';
 import { isDatabaseConnected, playersCol, PlayerSavedState, WorldDoc, worldsCol } from '../db/mongo.js';
@@ -62,10 +63,15 @@ export class MapRoom {
   private pendingTorchChanges: TorchChange[] = [];
   private pendingDoorLockChanges: Array<{ x: number; y: number; z: number; locked: boolean; playerId: string }> = [];
   private pendingExplosions: Array<{ x: number; y: number; z: number; radius: number }> = [];
+  private pendingWireAxisChanges: Array<{ x: number; y: number; z: number; axis: 'x' | 'y' | 'z' }> = [];
+  private pendingLampColorChanges: Array<{ x: number; y: number; z: number; colorIdx: number }> = [];
   private waterFlowQueue: Array<{ x: number; y: number; z: number; depth: number }> = [];
   private waterFlowSeen = new Set<string>();
   private primedTnt = new Map<string, { x: number; y: number; z: number; explodeAtMs: number; playerId: string }>();
   private programmableBlocks = new Map<string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean }>();
+  private wireAxes = new Map<string, 'x' | 'y' | 'z'>();
+  private blockColors = new Map<string, number>();
+  private _updatingRedstone = false;
 
   private seed = 1337;
   private blockStore = new SparseBlockStore();
@@ -179,6 +185,11 @@ export class MapRoom {
 
     this.beds.clear();
     this.bedCellToId.clear();
+    this.wireAxes.clear();
+    this.blockColors.clear();
+    this.programmableBlocks.clear();
+    this.pendingWireAxisChanges.length = 0;
+    this.pendingLampColorChanges.length = 0;
     if (Array.isArray(doc.beds)) {
       for (const bed of doc.beds) {
         if (bed && typeof bed.id === 'string' && Array.isArray(bed.cells)) {
@@ -186,6 +197,33 @@ export class MapRoom {
           for (const [cx, cy, cz] of bed.cells) {
             this.bedCellToId.set(`${cx},${cy},${cz}`, bed.id);
           }
+        }
+      }
+    }
+
+    this.wireAxes.clear();
+    if (Array.isArray(doc.wireAxes)) {
+      for (const [k, axis] of doc.wireAxes) {
+        if (typeof k === 'string' && (axis === 'x' || axis === 'y' || axis === 'z')) {
+          this.wireAxes.set(k, axis);
+        }
+      }
+    }
+
+    this.blockColors.clear();
+    if (Array.isArray(doc.blockColors)) {
+      for (const [k, colorIdx] of doc.blockColors) {
+        if (typeof k === 'string' && typeof colorIdx === 'number') {
+          this.blockColors.set(k, colorIdx);
+        }
+      }
+    }
+
+    this.programmableBlocks.clear();
+    if (Array.isArray(doc.programmableBlocks)) {
+      for (const [k, cfg] of doc.programmableBlocks) {
+        if (typeof k === 'string' && cfg && typeof cfg.x === 'number') {
+          this.programmableBlocks.set(k, { ...cfg, timerAccum: 0 });
         }
       }
     }
@@ -305,6 +343,11 @@ export class MapRoom {
     this.doorLocks.clear();
     this.beds.clear();
     this.bedCellToId.clear();
+    this.wireAxes.clear();
+    this.blockColors.clear();
+    this.programmableBlocks.clear();
+    this.pendingWireAxisChanges.length = 0;
+    this.pendingLampColorChanges.length = 0;
 
     // Clear saved player positions/inventories in MongoDB
     await playersCol().updateMany({}, { $unset: { savedState: '' }, $set: { updatedAt: new Date() } });
@@ -537,6 +580,9 @@ export class MapRoom {
     const doorOwners = Array.from(this.doorOwners.entries());
     const doorLocks = Array.from(this.doorLocks.entries());
     const beds = Array.from(this.beds.values());
+    const wireAxes = Array.from(this.wireAxes.entries());
+    const blockColors = Array.from(this.blockColors.entries());
+    const programmableBlocks = Array.from(this.programmableBlocks.entries());
 
     this.sendJson(ws, {
       type: 'welcome',
@@ -552,6 +598,9 @@ export class MapRoom {
       doorOwners,
       doorLocks,
       beds,
+      wireAxes,
+      blockColors,
+      programmableBlocks,
       savedState,
       serverTime: Date.now(),
     });
@@ -764,6 +813,8 @@ export class MapRoom {
         } else if (blockType === AIR) {
           this.programmableBlocks.delete(key);
           this.primedTnt.delete(key);
+          this.wireAxes.delete(key);
+          this.blockColors.delete(key);
           for (const [nx, ny, nz] of [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1], [x, y + 1, z]]) {
             if (this.getBlockAt(nx, ny, nz) === WATER) {
               this.enqueueWaterFlow(nx, ny, nz, 0);
@@ -779,6 +830,22 @@ export class MapRoom {
           playerId,
           timestamp: Date.now(),
         });
+        if (!this._updatingRedstone) {
+          if (this.isRedstoneConductive(blockType)) {
+            this.updateRedstoneNetwork(x, y, z);
+          } else if (blockType === AIR) {
+            for (const [nx, ny, nz] of [
+              [x + 1, y, z], [x - 1, y, z],
+              [x, y + 1, z], [x, y - 1, z],
+              [x, y, z + 1], [x, y, z - 1]
+            ]) {
+              if (this.isRedstoneConductive(this.getBlockAt(nx, ny, nz))) {
+                this.updateRedstoneNetwork(nx, ny, nz);
+                break;
+              }
+            }
+          }
+        }
       }
     } else if (msg.type === 'env_update') {
       if (conn.role !== 'owner' && conn.role !== 'admin') return;
@@ -975,7 +1042,165 @@ export class MapRoom {
           timerAccum: 0,
           outputOn: Boolean(msg.outputOn),
         });
+        this.dirty = true;
+        this.updateRedstoneNetwork(x, y, z);
       }
+    } else if (msg.type === 'wire_axis') {
+      const x = Number(msg.x);
+      const y = Number(msg.y);
+      const z = Number(msg.z);
+      const axis = msg.axis;
+      if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z) && (axis === 'x' || axis === 'y' || axis === 'z')) {
+        this.wireAxes.set(`${x},${y},${z}`, axis);
+        this.dirty = true;
+        this.pendingWireAxisChanges.push({ x, y, z, axis });
+        this.updateRedstoneNetwork(x, y, z);
+      }
+    } else if (msg.type === 'lamp_color') {
+      const x = Number(msg.x);
+      const y = Number(msg.y);
+      const z = Number(msg.z);
+      const colorIdx = Number(msg.colorIdx);
+      if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z) && Number.isInteger(colorIdx)) {
+        this.blockColors.set(`${x},${y},${z}`, colorIdx);
+        this.dirty = true;
+        this.pendingLampColorChanges.push({ x, y, z, colorIdx });
+      }
+    }
+  }
+
+  private isRedstoneConductive(type: number): boolean {
+    return (
+      type === REDSTONE_WIRE ||
+      type === REDSTONE_WIRE_ON ||
+      type === LEVER_OFF ||
+      type === LEVER_ON ||
+      type === REDSTONE_LAMP_OFF ||
+      type === REDSTONE_LAMP_ON ||
+      type === PROGRAMMABLE_BLOCK ||
+      type === TNT
+    );
+  }
+
+  private getWireNeighbors(x: number, y: number, z: number, type: number): Array<[number, number, number]> {
+    if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
+      const axis = this.wireAxes.get(`${x},${y},${z}`) || 'x';
+      if (axis === 'x') return [[x + 1, y, z], [x - 1, y, z]];
+      if (axis === 'z') return [[x, y, z + 1], [x, y, z - 1]];
+      return [[x, y + 1, z], [x, y - 1, z]];
+    }
+    return [
+      [x + 1, y, z], [x - 1, y, z],
+      [x, y + 1, z], [x, y - 1, z],
+      [x, y, z + 1], [x, y, z - 1],
+    ];
+  }
+
+  private canWireConnect(fromX: number, fromY: number, fromZ: number, _fromType: number, toX: number, toY: number, toZ: number, toType: number): boolean {
+    if (toType === REDSTONE_WIRE || toType === REDSTONE_WIRE_ON) {
+      const axis = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
+      if (axis === 'x' && (toY !== fromY || toZ !== fromZ)) return false;
+      if (axis === 'z' && (toY !== fromY || toX !== fromX)) return false;
+      if (axis === 'y' && (toX !== fromX || toZ !== fromZ)) return false;
+    }
+    return true;
+  }
+
+  private updateRedstoneNetwork(startX: number, startY: number, startZ: number): void {
+    if (this._updatingRedstone) return;
+    this._updatingRedstone = true;
+    try {
+      const sources: Array<[number, number, number, number]> = [];
+      const scanned = new Set<string>();
+      const scanQ: Array<[number, number, number]> = [[startX, startY, startZ]];
+      scanned.add(`${startX},${startY},${startZ}`);
+      while (scanQ.length > 0 && scanned.size < 2048) {
+        const [cx, cy, cz] = scanQ.shift()!;
+        const b = this.getBlockAt(cx, cy, cz);
+        const key = `${cx},${cy},${cz}`;
+        const prog = this.programmableBlocks.get(key);
+        if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
+          sources.push([cx, cy, cz, 1000]);
+        }
+        const nbs = this.getWireNeighbors(cx, cy, cz, b);
+        for (const [nx, ny, nz] of nbs) {
+          if (ny < MIN_Y || ny >= MAX_Y) continue;
+          const nk = `${nx},${ny},${nz}`;
+          if (scanned.has(nk)) continue;
+          const nb = this.getBlockAt(nx, ny, nz);
+          if (this.isRedstoneConductive(nb) && this.canWireConnect(cx, cy, cz, b, nx, ny, nz, nb)) {
+            scanned.add(nk);
+            scanQ.push([nx, ny, nz]);
+          }
+        }
+      }
+
+      const powerMap = new Map<string, number>();
+      const bfsQ: Array<[number, number, number, number]> = [];
+      for (const [sx, sy, sz, p] of sources) {
+        powerMap.set(`${sx},${sy},${sz}`, p);
+        bfsQ.push([sx, sy, sz, p]);
+      }
+      while (bfsQ.length > 0) {
+        const [cx, cy, cz, p] = bfsQ.shift()!;
+        if (p <= 1) continue;
+        const cb = this.getBlockAt(cx, cy, cz);
+        const nbs = this.getWireNeighbors(cx, cy, cz, cb);
+        for (const [nx, ny, nz] of nbs) {
+          if (ny < MIN_Y || ny >= MAX_Y) continue;
+          const nk = `${nx},${ny},${nz}`;
+          const nb = this.getBlockAt(nx, ny, nz);
+          if (!this.isRedstoneConductive(nb)) continue;
+          if (!this.canWireConnect(cx, cy, cz, cb, nx, ny, nz, nb)) continue;
+          const nextP = p - 1;
+          if ((powerMap.get(nk) || 0) < nextP) {
+            powerMap.set(nk, nextP);
+            if (
+              nb === REDSTONE_WIRE ||
+              nb === REDSTONE_WIRE_ON ||
+              nb === LEVER_ON ||
+              nb === LEVER_OFF ||
+              nb === PROGRAMMABLE_BLOCK
+            ) {
+              bfsQ.push([nx, ny, nz, nextP]);
+            }
+          }
+        }
+      }
+
+      const now = Date.now();
+      for (const key of scanned) {
+        const [bx, by, bz] = key.split(',').map(Number);
+        const b = this.getBlockAt(bx, by, bz);
+        const powered = (powerMap.get(key) || 0) > 0;
+        let nextType: number | null = null;
+        if (b === REDSTONE_WIRE && powered) nextType = REDSTONE_WIRE_ON;
+        else if (b === REDSTONE_WIRE_ON && !powered) nextType = REDSTONE_WIRE;
+        else if (b === REDSTONE_LAMP_OFF && powered) nextType = REDSTONE_LAMP_ON;
+        else if (b === REDSTONE_LAMP_ON && !powered) nextType = REDSTONE_LAMP_OFF;
+        else if (b === TNT && powered) {
+          if (!this.primedTnt.has(key)) {
+            this.primedTnt.set(key, { x: bx, y: by, z: bz, explodeAtMs: now + 2000, playerId: 'system' });
+          }
+        } else if (b === PROGRAMMABLE_BLOCK) {
+          const cfg = this.programmableBlocks.get(key);
+          if (cfg && cfg.mode === 'gate') {
+            const nextOut = cfg.gateType === 'NOT' ? !powered : powered;
+            if (cfg.outputOn !== nextOut) {
+              cfg.outputOn = nextOut;
+              this.dirty = true;
+            }
+          }
+        }
+
+        if (nextType !== null) {
+          this.blockStore.set(bx, by, bz, nextType);
+          this.dirty = true;
+          this.pendingBlockChanges.push({ x: bx, y: by, z: bz, type: nextType, playerId: 'system', timestamp: now });
+        }
+      }
+    } finally {
+      this._updatingRedstone = false;
     }
   }
 
@@ -1123,6 +1348,22 @@ export class MapRoom {
         if (nowMs >= tnt.explodeAtMs) {
           this.primedTnt.delete(key);
           this.explodeAt(tnt.x, tnt.y, tnt.z, 3.5, tnt.playerId);
+        }
+      }
+    }
+    if (this.programmableBlocks.size > 0) {
+      for (const [key, cfg] of this.programmableBlocks.entries()) {
+        if (cfg.mode !== 'clock') continue;
+        cfg.timerAccum = (cfg.timerAccum || 0) + dt * 1000;
+        if (cfg.timerAccum >= (cfg.intervalMs || 1000)) {
+          cfg.timerAccum = 0;
+          cfg.outputOn = !cfg.outputOn;
+          this.dirty = true;
+          if (this.getBlockAt(cfg.x, cfg.y, cfg.z) === PROGRAMMABLE_BLOCK) {
+            this.updateRedstoneNetwork(cfg.x, cfg.y, cfg.z);
+          } else {
+            this.programmableBlocks.delete(key);
+          }
         }
       }
     }
@@ -1304,6 +1545,8 @@ export class MapRoom {
         torchChanges: nearbyTorches,
         doorLockChanges: nearbyDoorLocks,
         explosions: this.pendingExplosions,
+        wireAxisChanges: this.pendingWireAxisChanges,
+        lampColorChanges: this.pendingLampColorChanges,
       });
     }
 
@@ -1311,6 +1554,8 @@ export class MapRoom {
     this.pendingTorchChanges.length = 0;
     this.pendingDoorLockChanges.length = 0;
     this.pendingExplosions.length = 0;
+    this.pendingWireAxisChanges.length = 0;
+    this.pendingLampColorChanges.length = 0;
     this.removedDropIds.length = 0;
   }
 
@@ -1370,6 +1615,9 @@ export class MapRoom {
     const doorLocks = Array.from(this.doorLocks.entries());
     const beds = Array.from(this.beds.values());
     const berryTimers = Array.from(this.berryTimers.entries());
+    const wireAxes = Array.from(this.wireAxes.entries());
+    const blockColors = Array.from(this.blockColors.entries());
+    const programmableBlocks = Array.from(this.programmableBlocks.entries());
 
     const worldDoc: WorldDoc = {
       id: this.mapId,
@@ -1383,6 +1631,9 @@ export class MapRoom {
       doorOwners,
       doorLocks,
       beds,
+      wireAxes,
+      blockColors,
+      programmableBlocks,
       environment: { ...this.environment },
       updatedAt: new Date(),
     };

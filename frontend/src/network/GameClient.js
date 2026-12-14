@@ -639,6 +639,27 @@ export class GameClient {
           this.world.setBedRecord?.(bed);
         }
       }
+      if (Array.isArray(msg.wireAxes) && this.world?.wireAxes) {
+        this.world.wireAxes.clear();
+        for (const [k, axis] of msg.wireAxes) {
+          this.world.wireAxes.set(k, axis);
+        }
+      }
+      if (Array.isArray(msg.blockColors) && this.world?.blockColors) {
+        this.world.blockColors.clear();
+        for (const [k, colorIdx] of msg.blockColors) {
+          this.world.blockColors.set(k, colorIdx);
+          const [bx, by, bz] = k.split(',').map(Number);
+          const b = this.world.getBlock(bx, by, bz);
+          this.world.syncLampVisual?.(bx, by, bz, b);
+        }
+      }
+      if (Array.isArray(msg.programmableBlocks) && this.world?.programmableConfigs) {
+        this.world.programmableConfigs.clear();
+        for (const [k, cfg] of msg.programmableBlocks) {
+          this.world.programmableConfigs.set(k, cfg);
+        }
+      }
       if (msg.environment) this.applyRemoteEnvironment(msg.environment);
       if (Array.isArray(msg.torches) && this.torchManager && typeof this.torchManager.load === 'function') {
         this.torchManager.load(msg.torches);
@@ -789,6 +810,25 @@ export class GameClient {
       if (Array.isArray(msg.explosions) && msg.explosions.length > 0 && this.world?.triggerExplosionEffects) {
         for (const ex of msg.explosions) {
           this.world.triggerExplosionEffects(ex.x, ex.y, ex.z, ex.radius || 3.5);
+        }
+      }
+
+      if (Array.isArray(msg.wireAxisChanges) && msg.wireAxisChanges.length > 0 && this.world?.wireAxes) {
+        for (const wa of msg.wireAxisChanges) {
+          this.world.wireAxes.set(`${wa.x},${wa.y},${wa.z}`, wa.axis);
+          if (this.world.streamingMode) {
+            this.world.dirtyChunks?.add(`${Math.floor(wa.x / 16)},${Math.floor(wa.y / 16)},${Math.floor(wa.z / 16)}`);
+          } else {
+            this.world.markDirty?.(wa.x >> 4, wa.z >> 4);
+          }
+        }
+      }
+
+      if (Array.isArray(msg.lampColorChanges) && msg.lampColorChanges.length > 0 && this.world?.blockColors) {
+        for (const lc of msg.lampColorChanges) {
+          this.world.blockColors.set(`${lc.x},${lc.y},${lc.z}`, lc.colorIdx);
+          const b = this.world.getBlock(lc.x, lc.y, lc.z);
+          this.world.syncLampVisual?.(lc.x, lc.y, lc.z, b);
         }
       }
 
@@ -1290,6 +1330,16 @@ export class GameClient {
   sendProgrammableUpdate(cfg) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: 'programmable_update', ...cfg }));
+  }
+
+  sendWireAxis(x, y, z, axis) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'wire_axis', x, y, z, axis }));
+  }
+
+  sendLampColor(x, y, z, colorIdx) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'lamp_color', x, y, z, colorIdx }));
   }
 
   /**

@@ -580,11 +580,18 @@ export class BlockInteraction {
     }
     if (t.type === REDSTONE_LAMP_OFF || t.type === REDSTONE_LAMP_ON || t.type === GLOWING_LAMP) {
       const color = this.world.cycleLampColor(t.x, t.y, t.z);
+      const colorIdx = this.world.blockColors.get(`${t.x},${t.y},${t.z}`) || 0;
+      if (this.gameClient && typeof this.gameClient.sendLampColor === 'function') {
+        this.gameClient.sendLampColor(t.x, t.y, t.z, colorIdx);
+      }
       this.hud.showToast(`Lamp Color: ${color.name}`, 1.2);
       return true;
     }
     if (t.type === REDSTONE_WIRE || t.type === REDSTONE_WIRE_ON) {
       const axis = this.world.cycleWireAxis(t.x, t.y, t.z);
+      if (this.gameClient && typeof this.gameClient.sendWireAxis === 'function') {
+        this.gameClient.sendWireAxis(t.x, t.y, t.z, axis);
+      }
       const label = axis === 'x' ? 'East-West (X)' : axis === 'z' ? 'North-South (Z)' : 'Vertical (Y)';
       this.hud.showToast(`Wire Flow: ${label}`, 1.2);
       return true;

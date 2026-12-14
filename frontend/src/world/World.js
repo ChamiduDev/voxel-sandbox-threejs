@@ -301,6 +301,7 @@ export class World {
     this.onExplosion = null;
     this.onTntIgnite = null;
     this.onTntFuseTick = null;
+    this.onWireAxisChange = null;
     this.treePositions = [];
     this.seed = 0;
 
@@ -514,8 +515,10 @@ export class World {
       if (recordMod && !this._updatingRedstone) {
         if (type === REDSTONE_WIRE) {
           this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
+          if (this.onWireAxisChange) this.onWireAxisChange(x, y, z, this.lastWireAxis);
         } else if (type === AIR) {
           this.wireAxes.delete(`${x},${y},${z}`);
+          this.programmableConfigs.delete(`${x},${y},${z}`);
         }
         this.triggerRedstoneAround(x, y, z, type);
       }
@@ -792,7 +795,7 @@ export class World {
         const key = `${cx},${cy},${cz}`;
         const prog = this.programmableConfigs.get(key);
         if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
-          sources.push([cx, cy, cz, 64]);
+          sources.push([cx, cy, cz, 1000]);
         }
         const nbs = this.getWireNeighbors(cx, cy, cz, b);
         for (const [nx, ny, nz] of nbs) {
@@ -933,7 +936,21 @@ export class World {
     const doorLocks = Array.from(this.doorLocks.entries());
     const beds = Array.from(this.beds.values());
     const craftingTableLinks = Array.from(this.craftingTableLinks.entries());
-    return { seed: this.seed, blocks, berryTimers, doorOwners, doorLocks, beds, craftingTableLinks };
+    const wireAxes = Array.from(this.wireAxes.entries());
+    const blockColors = Array.from(this.blockColors.entries());
+    const programmableConfigs = Array.from(this.programmableConfigs.entries());
+    return {
+      seed: this.seed,
+      blocks,
+      berryTimers,
+      doorOwners,
+      doorLocks,
+      beds,
+      craftingTableLinks,
+      wireAxes,
+      blockColors,
+      programmableConfigs
+    };
   }
 
   reset(newSeed = 0) {
@@ -945,6 +962,14 @@ export class World {
     this.beds.clear();
     this.bedCellToId.clear();
     this.craftingTableLinks.clear();
+    this.wireAxes.clear();
+    this.blockColors.clear();
+    this.programmableConfigs.clear();
+    for (const mesh of this.lampGlowMeshes.values()) {
+      this.group.remove(mesh);
+      mesh.material.dispose();
+    }
+    this.lampGlowMeshes.clear();
     this.dirtyChunks.clear();
     this.treePositions = [];
 
@@ -1016,6 +1041,32 @@ export class World {
       for (const [key, partner] of data.craftingTableLinks) {
         if (typeof key === 'string' && typeof partner === 'string') {
           this.craftingTableLinks.set(key, partner);
+        }
+      }
+    }
+    this.wireAxes.clear();
+    if (Array.isArray(data.wireAxes)) {
+      for (const [key, axis] of data.wireAxes) {
+        if (typeof key === 'string' && (axis === 'x' || axis === 'y' || axis === 'z')) {
+          this.wireAxes.set(key, axis);
+        }
+      }
+    }
+    this.blockColors.clear();
+    if (Array.isArray(data.blockColors)) {
+      for (const [key, colorIdx] of data.blockColors) {
+        if (typeof key === 'string' && typeof colorIdx === 'number') {
+          this.blockColors.set(key, colorIdx);
+          const [bx, by, bz] = key.split(',').map(Number);
+          this.syncLampVisual(bx, by, bz, this.getBlock(bx, by, bz));
+        }
+      }
+    }
+    this.programmableConfigs.clear();
+    if (Array.isArray(data.programmableConfigs)) {
+      for (const [key, cfg] of data.programmableConfigs) {
+        if (typeof key === 'string' && cfg && typeof cfg === 'object') {
+          this.programmableConfigs.set(key, cfg);
         }
       }
     }
@@ -1461,6 +1512,9 @@ export class World {
           if (!arr) { arr = []; buckets.set(type, arr); }
           arr.push(wx + 0.5, wy + 0.5, wz + 0.5);
 
+          if (type === REDSTONE_LAMP_ON || type === GLOWING_LAMP) {
+            this.syncLampVisual(wx, wy, wz, type);
+          }
           if (type === GRASS) {
             const above = this.getBlock(wx, wy + 1, wz);
             if (!this.isOpaque(above) && above !== WATER) {
@@ -1686,7 +1740,7 @@ export class World {
         }
       }
     }
-    if (dt > 0 && this.programmableConfigs.size > 0) {
+    if (dt > 0 && !this.streamingMode && this.programmableConfigs.size > 0) {
       for (const [key, cfg] of this.programmableConfigs) {
         if (cfg.mode !== 'clock') continue;
         cfg.timerAccum = (cfg.timerAccum || 0) + dt * 1000;
