@@ -16,6 +16,7 @@ import {
   GLOWING_LAMP,
   getSurfaceHeight,
 } from '../../../engine/src/world/TerrainGenerator.js';
+import { CARDINAL_STEPS, WIRE_PORTS, isValidWireMode } from '../../../engine/src/world/WireModes.js';
 import { isDatabaseConnected, playersCol, PlayerSavedState, WorldDoc, worldsCol } from '../db/mongo.js';
 import {
   BedTelepadRecord,
@@ -63,13 +64,13 @@ export class MapRoom {
   private pendingTorchChanges: TorchChange[] = [];
   private pendingDoorLockChanges: Array<{ x: number; y: number; z: number; locked: boolean; playerId: string }> = [];
   private pendingExplosions: Array<{ x: number; y: number; z: number; radius: number }> = [];
-  private pendingWireAxisChanges: Array<{ x: number; y: number; z: number; axis: 'x' | 'y' | 'z' }> = [];
+  private pendingWireAxisChanges: Array<{ x: number; y: number; z: number; axis: string }> = [];
   private pendingLampColorChanges: Array<{ x: number; y: number; z: number; colorIdx: number }> = [];
   private waterFlowQueue: Array<{ x: number; y: number; z: number; depth: number }> = [];
   private waterFlowSeen = new Set<string>();
   private primedTnt = new Map<string, { x: number; y: number; z: number; explodeAtMs: number; playerId: string }>();
   private programmableBlocks = new Map<string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean }>();
-  private wireAxes = new Map<string, 'x' | 'y' | 'z'>();
+  private wireAxes = new Map<string, string>();
   private blockColors = new Map<string, number>();
   private _updatingRedstone = false;
 
@@ -204,7 +205,7 @@ export class MapRoom {
     this.wireAxes.clear();
     if (Array.isArray(doc.wireAxes)) {
       for (const [k, axis] of doc.wireAxes) {
-        if (typeof k === 'string' && (axis === 'x' || axis === 'y' || axis === 'z')) {
+        if (typeof k === 'string' && isValidWireMode(axis)) {
           this.wireAxes.set(k, axis);
         }
       }
@@ -610,6 +611,9 @@ export class MapRoom {
     const existing = this.clients.get(playerId);
     if (existing && (!ws || existing.ws === ws)) {
       this.clients.delete(playerId);
+    }
+    if (this.clients.size === 0) {
+      void this.flushIfDirty();
     }
     return this.clients.size;
   }
@@ -1044,17 +1048,19 @@ export class MapRoom {
         });
         this.dirty = true;
         this.updateRedstoneNetwork(x, y, z);
+        void this.flushIfDirty();
       }
     } else if (msg.type === 'wire_axis') {
       const x = Number(msg.x);
       const y = Number(msg.y);
       const z = Number(msg.z);
       const axis = msg.axis;
-      if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z) && (axis === 'x' || axis === 'y' || axis === 'z')) {
+      if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z) && isValidWireMode(axis)) {
         this.wireAxes.set(`${x},${y},${z}`, axis);
         this.dirty = true;
         this.pendingWireAxisChanges.push({ x, y, z, axis });
         this.updateRedstoneNetwork(x, y, z);
+        void this.flushIfDirty();
       }
     } else if (msg.type === 'lamp_color') {
       const x = Number(msg.x);
@@ -1065,6 +1071,7 @@ export class MapRoom {
         this.blockColors.set(`${x},${y},${z}`, colorIdx);
         this.dirty = true;
         this.pendingLampColorChanges.push({ x, y, z, colorIdx });
+        void this.flushIfDirty();
       }
     }
   }
@@ -1082,26 +1089,20 @@ export class MapRoom {
     );
   }
 
-  private getWireNeighbors(x: number, y: number, z: number, type: number): Array<[number, number, number]> {
+  private getWireSteps(x: number, y: number, z: number, type: number) {
     if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
-      const axis = this.wireAxes.get(`${x},${y},${z}`) || 'x';
-      if (axis === 'x') return [[x + 1, y, z], [x - 1, y, z]];
-      if (axis === 'z') return [[x, y, z + 1], [x, y, z - 1]];
-      return [[x, y + 1, z], [x, y - 1, z]];
+      const mode = this.wireAxes.get(`${x},${y},${z}`) || 'x';
+      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
+      return CARDINAL_STEPS.filter(([dir]) => ports.has(dir));
     }
-    return [
-      [x + 1, y, z], [x - 1, y, z],
-      [x, y + 1, z], [x, y - 1, z],
-      [x, y, z + 1], [x, y, z - 1],
-    ];
+    return CARDINAL_STEPS;
   }
 
-  private canWireConnect(fromX: number, fromY: number, fromZ: number, _fromType: number, toX: number, toY: number, toZ: number, toType: number): boolean {
+  private canWireConnectDir(oppDir: string, toX: number, toY: number, toZ: number, toType: number): boolean {
     if (toType === REDSTONE_WIRE || toType === REDSTONE_WIRE_ON) {
-      const axis = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
-      if (axis === 'x' && (toY !== fromY || toZ !== fromZ)) return false;
-      if (axis === 'z' && (toY !== fromY || toX !== fromX)) return false;
-      if (axis === 'y' && (toX !== fromX || toZ !== fromZ)) return false;
+      const mode = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
+      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
+      return ports.has(oppDir);
     }
     return true;
   }
@@ -1123,13 +1124,14 @@ export class MapRoom {
         if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
           sources.push([cx, cy, cz, 1000]);
         }
-        const nbs = this.getWireNeighbors(cx, cy, cz, b);
-        for (const [nx, ny, nz] of nbs) {
+        const steps = this.getWireSteps(cx, cy, cz, b);
+        for (const [, dx, dy, dz, oppDir] of steps) {
+          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
           if (ny < MIN_Y || ny >= MAX_Y) continue;
           const nk = `${nx},${ny},${nz}`;
           if (scanned.has(nk)) continue;
           const nb = this.getBlockAt(nx, ny, nz);
-          if (this.isRedstoneConductive(nb) && this.canWireConnect(cx, cy, cz, b, nx, ny, nz, nb)) {
+          if (this.isRedstoneConductive(nb) && this.canWireConnectDir(oppDir, nx, ny, nz, nb)) {
             scanned.add(nk);
             scanQ.push([nx, ny, nz]);
           }
@@ -1147,13 +1149,14 @@ export class MapRoom {
         const [cx, cy, cz, p] = bfsQ.shift()!;
         if (p <= 1) continue;
         const cb = this.getBlockAt(cx, cy, cz);
-        const nbs = this.getWireNeighbors(cx, cy, cz, cb);
-        for (const [nx, ny, nz] of nbs) {
+        const steps = this.getWireSteps(cx, cy, cz, cb);
+        for (const [, dx, dy, dz, oppDir] of steps) {
+          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
           if (ny < MIN_Y || ny >= MAX_Y) continue;
           const nk = `${nx},${ny},${nz}`;
           const nb = this.getBlockAt(nx, ny, nz);
           if (!this.isRedstoneConductive(nb)) continue;
-          if (!this.canWireConnect(cx, cy, cz, cb, nx, ny, nz, nb)) continue;
+          if (!this.canWireConnectDir(oppDir, nx, ny, nz, nb)) continue;
           if (nb === PROGRAMMABLE_BLOCK) {
             gateInputPowered.add(nk);
           }

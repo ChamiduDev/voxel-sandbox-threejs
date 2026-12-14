@@ -40,6 +40,7 @@ import {
 } from '../world/World.js';
 import { createCrackTexture } from '../world/Textures.js';
 import { supportedStructures } from '../world/SupportedStructure.js';
+import { WIRE_MODE_LABELS } from '../../../engine/src/world/WireModes.js';
 import {
   TOOL_PICKAXE,
   TOOL_HOE,
@@ -570,6 +571,7 @@ export class BlockInteraction {
       this.world.setBlock(t.x, t.y, t.z, next, true);
       this.world.updateRedstoneNetwork(t.x, t.y, t.z);
       this.hud.showToast(next === LEVER_ON ? 'Lever: ON' : 'Lever: OFF', 1.2);
+      if (this.onStateChange) this.onStateChange();
       return true;
     }
     if (t.type === PROGRAMMABLE_BLOCK) {
@@ -585,6 +587,7 @@ export class BlockInteraction {
         this.gameClient.sendLampColor(t.x, t.y, t.z, colorIdx);
       }
       this.hud.showToast(`Lamp Color: ${color.name}`, 1.2);
+      if (this.onStateChange) this.onStateChange();
       return true;
     }
     if (t.type === REDSTONE_WIRE || t.type === REDSTONE_WIRE_ON) {
@@ -592,8 +595,8 @@ export class BlockInteraction {
       if (this.gameClient && typeof this.gameClient.sendWireAxis === 'function') {
         this.gameClient.sendWireAxis(t.x, t.y, t.z, axis);
       }
-      const label = axis === 'x' ? 'East-West (X)' : axis === 'z' ? 'North-South (Z)' : 'Vertical (Y)';
-      this.hud.showToast(`Wire Flow: ${label}`, 1.2);
+      this.hud.showToast(`Wire Flow: ${WIRE_MODE_LABELS[axis] || axis}`, 1.2);
+      if (this.onStateChange) this.onStateChange();
       return true;
     }
     return false;
@@ -642,8 +645,7 @@ export class BlockInteraction {
     }
     if (this.target && (this.target.type === REDSTONE_WIRE || this.target.type === REDSTONE_WIRE_ON)) {
       const axis = this.world.wireAxes.get(`${this.target.x},${this.target.y},${this.target.z}`) || 'x';
-      const label = axis === 'x' ? 'X' : axis === 'z' ? 'Z' : 'Y';
-      return { badge: `WIRE (${label})`, badgeClass: 'unlocked', lines: ['[E] Rotate Wire Flow'] };
+      return { badge: `WIRE (${axis.toUpperCase()})`, badgeClass: 'unlocked', lines: ['[E] Rotate Wire / L-Turn'] };
     }
     if (this.target && (this.target.type === REDSTONE_LAMP_OFF || this.target.type === REDSTONE_LAMP_ON || this.target.type === GLOWING_LAMP)) {
       const color = this.world.getLampColor(this.target.x, this.target.y, this.target.z);

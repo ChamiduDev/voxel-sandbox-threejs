@@ -3,6 +3,13 @@ import { TILES, ATLAS_GRID, createBlockAtlas, mulberry32 } from './Textures.js';
 import { GrassBlades } from './GrassBlades.js';
 import { StylizedWater } from './WaterMaterial.js';
 import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
+import {
+  CARDINAL_STEPS,
+  WIRE_PORTS,
+  isTurnWireMode,
+  isValidWireMode,
+  nextWireMode
+} from '../../../engine/src/world/WireModes.js';
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                         */
@@ -475,6 +482,35 @@ export class World {
   }
 
   isOpaque(type) {
+    if (type === 'wire_turn') {
+      if (this.geometryCache.has('wire_turn')) return this.geometryCache.get('wire_turn');
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      const uv = geo.attributes.uv;
+      const faceTiles = [
+        'redstone_wire_off_v', // +X (East)
+        'wire_stone_empty',    // -X (West)
+        'redstone_wire_turn',  // +Y (Top)
+        'redstone_wire_turn',  // -Y (Bottom)
+        'wire_stone_empty',    // +Z (South)
+        'redstone_wire_off_v'  // -Z (North)
+      ];
+      for (let f = 0; f < 6; f++) {
+        const [gx, gy] = TILES[faceTiles[f]];
+        const u0 = gx / ATLAS_GRID;
+        const u1 = (gx + 1) / ATLAS_GRID;
+        const v1 = 1 - gy / ATLAS_GRID;
+        const v0 = 1 - (gy + 1) / ATLAS_GRID;
+        for (let i = 0; i < 4; i++) {
+          const idx = f * 4 + i;
+          const ou = uv.getX(idx);
+          const ov = uv.getY(idx);
+          uv.setXY(idx, u0 + (u1 - u0) * ou, v0 + (v1 - v0) * ov);
+        }
+      }
+      uv.needsUpdate = true;
+      this.geometryCache.set('wire_turn', geo);
+      return geo;
+    }
     const def = BLOCK_DEFS[type];
     return !!(def && def.opaque);
   }
@@ -649,7 +685,7 @@ export class World {
   cycleWireAxis(x, y, z) {
     const key = `${x},${y},${z}`;
     const cur = this.wireAxes.get(key) || 'x';
-    const next = cur === 'x' ? 'z' : cur === 'z' ? 'y' : 'x';
+    const next = nextWireMode(cur);
     this.wireAxes.set(key, next);
     this.lastWireAxis = next;
     if (this.streamingMode) {
@@ -661,26 +697,20 @@ export class World {
     return next;
   }
 
-  getWireNeighbors(x, y, z, type) {
+  getWireSteps(x, y, z, type) {
     if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
-      const axis = this.wireAxes.get(`${x},${y},${z}`) || 'x';
-      if (axis === 'x') return [[x + 1, y, z], [x - 1, y, z]];
-      if (axis === 'z') return [[x, y, z + 1], [x, y, z - 1]];
-      return [[x, y + 1, z], [x, y - 1, z]];
+      const mode = this.wireAxes.get(`${x},${y},${z}`) || 'x';
+      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
+      return CARDINAL_STEPS.filter(([dir]) => ports.has(dir));
     }
-    return [
-      [x + 1, y, z], [x - 1, y, z],
-      [x, y + 1, z], [x, y - 1, z],
-      [x, y, z + 1], [x, y, z - 1]
-    ];
+    return CARDINAL_STEPS;
   }
 
-  canWireConnect(fromX, fromY, fromZ, fromType, toX, toY, toZ, toType) {
+  canWireConnectDir(oppDir, toX, toY, toZ, toType) {
     if (toType === REDSTONE_WIRE || toType === REDSTONE_WIRE_ON) {
-      const axis = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
-      if (axis === 'x' && (toY !== fromY || toZ !== fromZ)) return false;
-      if (axis === 'z' && (toY !== fromY || toX !== fromX)) return false;
-      if (axis === 'y' && (toX !== fromX || toZ !== fromZ)) return false;
+      const mode = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
+      const ports = WIRE_PORTS[mode] || WIRE_PORTS.x;
+      return ports.has(oppDir);
     }
     return true;
   }
@@ -800,13 +830,14 @@ export class World {
         if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
           sources.push([cx, cy, cz, 1000]);
         }
-        const nbs = this.getWireNeighbors(cx, cy, cz, b);
-        for (const [nx, ny, nz] of nbs) {
+        const steps = this.getWireSteps(cx, cy, cz, b);
+        for (const [, dx, dy, dz, oppDir] of steps) {
+          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
           if (ny < minY || ny > maxY) continue;
           const nk = `${nx},${ny},${nz}`;
           if (scanned.has(nk)) continue;
           const nb = this.getBlock(nx, ny, nz);
-          if (isRedstoneConductive(nb) && this.canWireConnect(cx, cy, cz, b, nx, ny, nz, nb)) {
+          if (isRedstoneConductive(nb) && this.canWireConnectDir(oppDir, nx, ny, nz, nb)) {
             scanned.add(nk);
             scanQ.push([nx, ny, nz]);
           }
@@ -824,13 +855,14 @@ export class World {
         const [cx, cy, cz, p] = bfsQ.shift();
         if (p <= 1) continue;
         const cb = this.getBlock(cx, cy, cz);
-        const nbs = this.getWireNeighbors(cx, cy, cz, cb);
-        for (const [nx, ny, nz] of nbs) {
+        const steps = this.getWireSteps(cx, cy, cz, cb);
+        for (const [, dx, dy, dz, oppDir] of steps) {
+          const nx = cx + dx, ny = cy + dy, nz = cz + dz;
           if (ny < minY || ny > maxY) continue;
           const nk = `${nx},${ny},${nz}`;
           const nb = this.getBlock(nx, ny, nz);
           if (!isRedstoneConductive(nb)) continue;
-          if (!this.canWireConnect(cx, cy, cz, cb, nx, ny, nz, nb)) continue;
+          if (!this.canWireConnectDir(oppDir, nx, ny, nz, nb)) continue;
           if (nb === PROGRAMMABLE_BLOCK) {
             gateInputPowered.add(nk);
           }
@@ -1008,7 +1040,7 @@ export class World {
     this.wireAxes.clear();
     if (Array.isArray(data.wireAxes)) {
       for (const [key, axis] of data.wireAxes) {
-        if (typeof key === 'string' && (axis === 'x' || axis === 'y' || axis === 'z')) {
+        if (typeof key === 'string' && isValidWireMode(axis)) {
           this.wireAxes.set(key, axis);
         }
       }
@@ -1423,6 +1455,35 @@ export class World {
   /* ------------------------------------------------------------------ */
   getGeometry(type) {
     if (this.geometryCache.has(type)) return this.geometryCache.get(type);
+    if (type === 'wire_turn') {
+      if (this.geometryCache.has('wire_turn')) return this.geometryCache.get('wire_turn');
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      const uv = geo.attributes.uv;
+      const faceTiles = [
+        'redstone_wire_off_v', // +X (East)
+        'wire_stone_empty',    // -X (West)
+        'redstone_wire_turn',  // +Y (Top)
+        'redstone_wire_turn',  // -Y (Bottom)
+        'wire_stone_empty',    // +Z (South)
+        'redstone_wire_off_v'  // -Z (North)
+      ];
+      for (let f = 0; f < 6; f++) {
+        const [gx, gy] = TILES[faceTiles[f]];
+        const u0 = gx / ATLAS_GRID;
+        const u1 = (gx + 1) / ATLAS_GRID;
+        const v1 = 1 - gy / ATLAS_GRID;
+        const v0 = 1 - (gy + 1) / ATLAS_GRID;
+        for (let i = 0; i < 4; i++) {
+          const idx = f * 4 + i;
+          const ou = uv.getX(idx);
+          const ov = uv.getY(idx);
+          uv.setXY(idx, u0 + (u1 - u0) * ou, v0 + (v1 - v0) * ov);
+        }
+      }
+      uv.needsUpdate = true;
+      this.geometryCache.set('wire_turn', geo);
+      return geo;
+    }
     const def = BLOCK_DEFS[type];
     const isBush = type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY;
     const geo = isBush
@@ -1521,8 +1582,13 @@ export class World {
             continue;
           }
 
-          let arr = buckets.get(type);
-          if (!arr) { arr = []; buckets.set(type, arr); }
+          let bucketKey = type;
+          if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
+            const mode = this.wireAxes.get(`${wx},${wy},${wz}`) || 'x';
+            if (isTurnWireMode(mode)) bucketKey = 'wire_turn';
+          }
+          let arr = buckets.get(bucketKey);
+          if (!arr) { arr = []; buckets.set(bucketKey, arr); }
           arr.push(wx + 0.5, wy + 0.5, wz + 0.5);
 
           if (type === REDSTONE_LAMP_ON || type === GLOWING_LAMP) {
@@ -1540,25 +1606,28 @@ export class World {
 
     const dummy = new THREE.Object3D();
 
-    for (const [type, arr] of buckets) {
+    for (const [bucketKey, arr] of buckets) {
       const count = arr.length / 3;
       if (count === 0) continue;
-      const geo = this.getGeometry(type);
-      const mat = this.getMaterial(type);
+      const geo = this.getGeometry(bucketKey);
+      const mat = this.getMaterial(bucketKey === 'wire_turn' ? REDSTONE_WIRE : bucketKey);
       const mesh = new THREE.InstancedMesh(geo, mat, count);
       mesh.frustumCulled = true;
       mesh.matrixAutoUpdate = false;
 
-      const isWire = type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON;
+      const isWire = bucketKey === REDSTONE_WIRE || bucketKey === REDSTONE_WIRE_ON || bucketKey === 'wire_turn';
       for (let i = 0; i < count; i++) {
         const px = arr[i * 3];
         const py = arr[i * 3 + 1];
         const pz = arr[i * 3 + 2];
         dummy.position.set(px, py, pz);
         if (isWire) {
-          const axis = this.wireAxes.get(`${Math.floor(px)},${Math.floor(py)},${Math.floor(pz)}`) || 'x';
-          if (axis === 'z') dummy.rotation.set(0, Math.PI / 2, 0);
-          else if (axis === 'y') dummy.rotation.set(Math.PI / 2, 0, 0);
+          const mode = this.wireAxes.get(`${Math.floor(px)},${Math.floor(py)},${Math.floor(pz)}`) || 'x';
+          if (mode === 'z') dummy.rotation.set(0, Math.PI / 2, 0);
+          else if (mode === 'y') dummy.rotation.set(Math.PI / 2, 0, 0);
+          else if (mode === 'es') dummy.rotation.set(0, -Math.PI / 2, 0);
+          else if (mode === 'sw') dummy.rotation.set(0, Math.PI, 0);
+          else if (mode === 'wn') dummy.rotation.set(0, Math.PI / 2, 0);
           else dummy.rotation.set(0, 0, 0);
         } else {
           dummy.rotation.set(0, 0, 0);
@@ -1570,7 +1639,7 @@ export class World {
       mesh.computeBoundingSphere();
 
       this.group.add(mesh);
-      chunk.meshes.set(type, mesh);
+      chunk.meshes.set(bucketKey, mesh);
     }
 
     if (grassTops.length > 0) {

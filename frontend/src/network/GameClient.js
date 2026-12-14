@@ -814,7 +814,9 @@ export class GameClient {
         for (const wa of msg.wireAxisChanges) {
           this.world.wireAxes.set(`${wa.x},${wa.y},${wa.z}`, wa.axis);
           if (this.world.streamingMode) {
-            this.world.dirtyChunks?.add(`${Math.floor(wa.x / 16)},${Math.floor(wa.y / 16)},${Math.floor(wa.z / 16)}`);
+            const cKey = `${Math.floor(wa.x / 16)},${Math.floor(wa.y / 16)},${Math.floor(wa.z / 16)}`;
+            const chunk = this.world.streamingChunks?.get(cKey);
+            if (chunk) this.world.buildChunkMesh(chunk);
           } else {
             this.world.markDirty?.(wa.x >> 4, wa.z >> 4);
           }

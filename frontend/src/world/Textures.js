@@ -69,7 +69,8 @@ export const TILES = {
   glowing_lamp:        [7, 2],
   wire_stone_empty:    [7, 3],
   redstone_wire_off_v: [7, 4],
-  redstone_wire_on_v:  [7, 5]
+  redstone_wire_on_v:  [7, 5],
+  redstone_wire_turn:  [7, 6]
 };
 
 /* ------------------------------------------------------------------ */
@@ -810,6 +811,18 @@ function paintTile(ctx, name, gx, gy, rng) {
           const v = (R() - 0.5) * 10;
           if (x === 7 || x === 8) px(x, y, 188, 42 + v * 0.4, 34);
           else px(x, y, 74 + v, 68 + v, 70 + v);
+        }
+      }
+      break;
+    }
+    case 'redstone_wire_turn': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 10;
+          const northLeg = (x === 7 || x === 8) && y <= 8;
+          const eastLeg = (y === 7 || y === 8) && x >= 7;
+          if (northLeg || eastLeg) px(x, y, 78 + v * 0.4, 24, 24);
+          else px(x, y, 72 + v, 72 + v, 76 + v);
         }
       }
       break;

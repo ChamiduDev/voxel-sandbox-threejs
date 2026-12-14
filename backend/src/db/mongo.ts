@@ -29,7 +29,7 @@ export interface WorldDoc {
   doorOwners: Array<[string, string]>;
   doorLocks?: Array<[string, boolean]>;
   beds?: BedTelepadRecord[];
-  wireAxes?: Array<[string, 'x' | 'y' | 'z']>;
+  wireAxes?: Array<[string, string]>;
   blockColors?: Array<[string, number]>;
   programmableBlocks?: Array<[string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean }]>;
   environment: EnvironmentState;
