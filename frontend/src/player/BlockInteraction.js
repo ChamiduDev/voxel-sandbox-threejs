@@ -3,6 +3,7 @@ import {
   AIR,
   MIN_Y,
   WATER,
+  WATER_SOURCE,
   GRASS,
   DIRT,
   STONE,
@@ -242,7 +243,7 @@ export class BlockInteraction {
 
     for (let i = 0; i < 256; i++) {
       const type = this.world.getBlock(x, y, z);
-      if (type !== AIR && (includeWater || type !== WATER)) {
+      if (type !== AIR && (includeWater || (type !== WATER && type !== WATER_SOURCE))) {
         return { x, y, z, nx, ny, nz, type, dist };
       }
 
@@ -925,11 +926,11 @@ export class BlockInteraction {
       return;
     }
 
-    // 2b. Empty Bucket: scoop water from pond/river/waterfall
+    // 2b. Empty Bucket: scoop water or water source
     if (selected === ITEM_BUCKET_EMPTY) {
       if (!this.hud.hasItem(ITEM_BUCKET_EMPTY)) return;
       const waterHit = this.raycast(this._origin, this._dir, this.maxDistance, true);
-      if (waterHit && waterHit.type === WATER) {
+      if (waterHit && (waterHit.type === WATER || waterHit.type === WATER_SOURCE)) {
         this.world.setBlock(waterHit.x, waterHit.y, waterHit.z, AIR, true);
         this.hud.addItem(ITEM_BUCKET_EMPTY, -1);
         this.hud.addItem(ITEM_BUCKET_WATER, 1);
@@ -941,7 +942,7 @@ export class BlockInteraction {
       return;
     }
 
-    // 2c. Water Bucket: place flowing water block
+    // 2c. Water Bucket: place water source block
     if (selected === ITEM_BUCKET_WATER) {
       if (!this.hud.hasItem(ITEM_BUCKET_WATER) || !this.target) return;
       const t = this.target;
@@ -949,8 +950,8 @@ export class BlockInteraction {
       const py = t.y + t.ny;
       const pz = t.z + t.nz;
       const existing = this.world.getBlock(px, py, pz);
-      if (existing !== AIR && existing !== WATER) return;
-      this.world.setBlock(px, py, pz, WATER, true);
+      if (existing !== AIR && existing !== WATER && existing !== WATER_SOURCE) return;
+      this.world.setBlock(px, py, pz, WATER_SOURCE, true);
       this.hud.addItem(ITEM_BUCKET_WATER, -1);
       this.hud.addItem(ITEM_BUCKET_EMPTY, 1);
       this.particles.spawn(px + 0.5, py + 0.6, pz + 0.5, 0x38bdf8, 12, 0.4, 0.55, 0.5);
@@ -1141,7 +1142,7 @@ export class BlockInteraction {
     if (this.torchManager && this.torchManager.hasTorchAt(px, py, pz)) return;
 
     const existing = this.world.getBlock(px, py, pz);
-    if (existing !== AIR && existing !== WATER) return;
+    if (existing !== AIR && existing !== WATER && existing !== WATER_SOURCE) return;
 
     // Prevent placing inside the player's bounding box
     const hw = this.player.width / 2;

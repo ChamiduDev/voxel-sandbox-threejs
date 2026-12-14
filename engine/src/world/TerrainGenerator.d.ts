@@ -20,6 +20,7 @@ export const COAL_ORE: number;
 export const IRON_ORE: number;
 export const GOLD_ORE: number;
 export const WATER: number;
+export const WATER_SOURCE: number;
 export const BERRY_BUSH_RIPE: number;
 export const BERRY_BUSH_EMPTY: number;
 export const PINE_WOOD: number;

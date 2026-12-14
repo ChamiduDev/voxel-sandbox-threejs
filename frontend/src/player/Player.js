@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WATER, BLOCK_DEFS } from '../world/World.js';
+import { WATER, WATER_SOURCE, BLOCK_DEFS } from '../world/World.js';
 import { createPlayerTextures } from '../world/Textures.js';
 import { HeldItem } from './HeldItem.js';
 
@@ -371,7 +371,7 @@ export class Player {
       Math.floor(this.position.y + 0.6),
       Math.floor(this.position.z)
     );
-    this.inWater = feetBlock === WATER;
+    this.inWater = feetBlock === WATER || feetBlock === WATER_SOURCE;
 
     if (this.godMode) {
       const flySpeed = input.sprint ? 16 : 10.5;
@@ -402,11 +402,12 @@ export class Player {
         this.velocity.y -= 9 * dt;                        // gravity
         this.velocity.y = Math.max(-3.2, Math.min(4.2, this.velocity.y));
         if (input.jump) {
-          const headInWater = this.world.getBlock(
+          const headBlock = this.world.getBlock(
             Math.floor(this.position.x),
             Math.floor(this.position.y + 1.05),
             Math.floor(this.position.z)
-          ) === WATER;
+          );
+          const headInWater = headBlock === WATER || headBlock === WATER_SOURCE;
           // At the water surface, give enough vertical boost to climb onto 1-block shoreline edges
           this.velocity.y = headInWater ? 4.2 : 7.4;
         }

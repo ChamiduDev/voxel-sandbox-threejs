@@ -1,0 +1,142 @@
+import { describe, it, expect } from 'vitest';
+import { AIR, STONE, WATER, WATER_SOURCE } from '../../../engine/src/world/TerrainGenerator.js';
+import { WaterAdapter, WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
+import { SparseBlockStore } from '../world/SparseBlockStore.js';
+import { migrateWaterComponents } from '../scripts/migrateWaterSources.js';
+
+function createWaterHarness(naturalWater = new Set<string>()) {
+  const blocks = new Map<string, number>();
+  const sim = new WaterSimulator();
+  const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
+
+  const getBlock = (x: number, y: number, z: number) => {
+    const k = key(x, y, z);
+    if (blocks.has(k)) return blocks.get(k)!;
+    if (naturalWater.has(k)) return WATER;
+    return AIR;
+  };
+
+  const setBlock = (x: number, y: number, z: number, type: number) => {
+    blocks.set(key(x, y, z), type);
+  };
+
+  const adapter: WaterAdapter = {
+    minY: -64,
+    maxY: 256,
+    getBlock,
+    setBlock,
+    isNaturalWater: (x, y, z) => naturalWater.has(key(x, y, z)) && !blocks.has(key(x, y, z)),
+  };
+
+  const place = (x: number, y: number, z: number, type: number) => {
+    setBlock(x, y, z, type);
+    sim.onBlockChanged(adapter, x, y, z, type);
+  };
+
+  return { sim, adapter, getBlock, place };
+}
+
+describe('Shared WaterSimulator & Migration', () => {
+  it('flows from WATER_SOURCE and drains the covered downstream side over time', () => {
+    const { sim, adapter, getBlock, place } = createWaterHarness();
+
+    // Solid channel floor at y=19, walls at z=-1 and z=1 so flow goes +X from (0,20,0)
+    for (let x = -1; x <= 10; x++) {
+      place(x, 19, 0, STONE);
+      place(x, 20, -1, STONE);
+      place(x, 20, 1, STONE);
+    }
+    place(-1, 20, 0, STONE);
+
+    // Place WATER_SOURCE at (0,20,0) and let it flow 7 blocks
+    place(0, 20, 0, WATER_SOURCE);
+    for (let i = 0; i < 10; i++) {
+      sim.step(adapter, 24, 16);
+    }
+
+    expect(getBlock(0, 20, 0)).toBe(WATER_SOURCE);
+    for (let x = 1; x <= 7; x++) {
+      expect(getBlock(x, 20, 0)).toBe(WATER);
+    }
+    expect(getBlock(8, 20, 0)).toBe(AIR);
+
+    // Cover/block the water path at (3,20,0)
+    place(3, 20, 0, STONE);
+
+    // Step drain gradually (1 op per tick) -> drains downstream x=4..7 over time
+    sim.step(adapter, 24, 1);
+    expect(getBlock(4, 20, 0)).toBe(AIR);
+    expect(getBlock(5, 20, 0)).toBe(WATER); // still draining over time
+
+    for (let i = 0; i < 10; i++) {
+      sim.step(adapter, 24, 1);
+    }
+
+    // Source side (x=1,2) remains WATER; other side of cover (x=4..7) is fully drained!
+    expect(getBlock(0, 20, 0)).toBe(WATER_SOURCE);
+    expect(getBlock(1, 20, 0)).toBe(WATER);
+    expect(getBlock(2, 20, 0)).toBe(WATER);
+    for (let x = 4; x <= 7; x++) {
+      expect(getBlock(x, 20, 0)).toBe(AIR);
+    }
+  });
+
+  it('drains all dependent water when WATER_SOURCE is removed while preserving natural water', () => {
+    const natural = new Set<string>(['50,15,50', '51,15,50']);
+    const { sim, adapter, getBlock, place } = createWaterHarness(natural);
+
+    for (let x = 0; x <= 5; x++) {
+      place(x, 19, 0, STONE);
+      place(x, 20, -1, STONE);
+      place(x, 20, 1, STONE);
+    }
+    place(-1, 20, 0, STONE);
+
+    place(0, 20, 0, WATER_SOURCE);
+    for (let i = 0; i < 8; i++) sim.step(adapter, 24, 16);
+    expect(getBlock(3, 20, 0)).toBe(WATER);
+
+    // Remove WATER_SOURCE
+    place(0, 20, 0, AIR);
+    for (let i = 0; i < 10; i++) sim.step(adapter, 24, 16);
+
+    expect(getBlock(1, 20, 0)).toBe(AIR);
+    expect(getBlock(2, 20, 0)).toBe(AIR);
+    expect(getBlock(3, 20, 0)).toBe(AIR);
+
+    // Natural terrain water remains untouched
+    expect(getBlock(50, 15, 50)).toBe(WATER);
+    expect(getBlock(51, 15, 50)).toBe(WATER);
+  });
+
+  it('migrateWaterComponents converts one random block per connected WATER component to WATER_SOURCE', () => {
+    const store = new SparseBlockStore();
+
+    // Component 1: 3 connected WATER blocks
+    store.set(10, 20, 10, WATER);
+    store.set(11, 20, 10, WATER);
+    store.set(12, 20, 10, WATER);
+
+    // Component 2: 2 connected WATER blocks (separate)
+    store.set(50, 25, 50, WATER);
+    store.set(50, 24, 50, WATER);
+
+    // Component 3: already has a WATER_SOURCE -> should not add another
+    store.set(80, 20, 80, WATER_SOURCE);
+    store.set(81, 20, 80, WATER);
+
+    const res = migrateWaterComponents(store);
+    expect(res.components).toBe(3);
+    expect(res.converted).toBe(2);
+
+    const c1Sources = [store.get(10, 20, 10), store.get(11, 20, 10), store.get(12, 20, 10)].filter(
+      (t) => t === WATER_SOURCE
+    );
+    const c2Sources = [store.get(50, 25, 50), store.get(50, 24, 50)].filter((t) => t === WATER_SOURCE);
+    const c3Sources = [store.get(80, 20, 80), store.get(81, 20, 80)].filter((t) => t === WATER_SOURCE);
+
+    expect(c1Sources.length).toBe(1);
+    expect(c2Sources.length).toBe(1);
+    expect(c3Sources.length).toBe(1);
+  });
+});

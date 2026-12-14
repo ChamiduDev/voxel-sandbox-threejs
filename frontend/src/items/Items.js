@@ -23,7 +23,8 @@ import {
   LEVER_OFF,
   REDSTONE_LAMP_OFF,
   PROGRAMMABLE_BLOCK,
-  GLOWING_LAMP
+  GLOWING_LAMP,
+  WATER_SOURCE
 } from '../world/World.js';
 
 export const TOOL_PICKAXE = 'tool_pickaxe';
@@ -187,7 +188,7 @@ export const CRAFTING_RECIPES = [
       { item: SNOW, count: 1 }
     ],
     output: { item: ITEM_BUCKET_WATER, count: 1 },
-    note: 'Right-click anywhere to place flowing water'
+    note: 'Right-click anywhere to place a Water Source block'
   },
   {
     id: 'craft_bricks',

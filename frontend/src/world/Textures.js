@@ -71,7 +71,8 @@ export const TILES = {
   redstone_wire_off_v: [7, 4],
   redstone_wire_on_v:  [7, 5],
   redstone_wire_turn:  [8, 0],
-  redstone_wire_cross: [8, 1]
+  redstone_wire_cross: [8, 1],
+  water_source:        [8, 2]
 };
 
 /* ------------------------------------------------------------------ */
@@ -834,6 +835,17 @@ function paintTile(ctx, name, gx, gy, rng) {
           const v = (R() - 0.5) * 10;
           if (x === 7 || x === 8 || y === 7 || y === 8) px(x, y, 78 + v * 0.4, 24, 24);
           else px(x, y, 72 + v, 72 + v, 76 + v);
+        }
+      }
+      break;
+    }
+    case 'water_source': {
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (R() - 0.5) * 14;
+          const wave = ((x + y) % 5 === 0) ? 18 : 0;
+          const border = x === 0 || x === 15 || y === 0 || y === 15 ? -14 : 0;
+          px(x, y, 28 + v * 0.4 + wave * 0.4 + border, 92 + v * 0.6 + wave + border, 215 + v + wave + border);
         }
       }
       break;

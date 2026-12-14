@@ -11,6 +11,7 @@ import {
   PINE_LEAVES,
   STONE,
   WATER,
+  WATER_SOURCE,
   WATER_LEVEL,
   cubicChunkIndex,
   generateCubicChunk,
@@ -27,6 +28,7 @@ export {
   MIN_Y,
   STONE,
   WATER,
+  WATER_SOURCE,
   WATER_LEVEL,
   getTerrainHeight,
 };
@@ -73,6 +75,23 @@ export class TerrainQuery {
     return generated;
   }
 
+  getGeneratedBlock(x: number, y: number, z: number): number {
+    const bx = Math.floor(x);
+    const by = Math.floor(y);
+    const bz = Math.floor(z);
+    if (by < MIN_Y) return STONE;
+    if (by >= MAX_Y) return AIR;
+
+    const cx = Math.floor(bx / CHUNK_SIZE);
+    const cy = Math.floor(by / CHUNK_SIZE);
+    const cz = Math.floor(bz / CHUNK_SIZE);
+    const lx = bx - cx * CHUNK_SIZE;
+    const ly = by - cy * CHUNK_SIZE;
+    const lz = bz - cz * CHUNK_SIZE;
+    const chunk = this.getChunk(cx, cy, cz);
+    return chunk[cubicChunkIndex(lx, ly, lz)];
+  }
+
   getBlock(x: number, y: number, z: number): number {
     const bx = Math.floor(x);
     const by = Math.floor(y);
@@ -99,11 +118,12 @@ export class TerrainQuery {
 
   isSolid(x: number, y: number, z: number): boolean {
     const t = this.getBlock(x, y, z);
-    return t !== AIR && t !== WATER && t !== BERRY_BUSH_RIPE && t !== BERRY_BUSH_EMPTY;
+    return t !== AIR && t !== WATER && t !== WATER_SOURCE && t !== BERRY_BUSH_RIPE && t !== BERRY_BUSH_EMPTY;
   }
 
   isWater(x: number, y: number, z: number): boolean {
-    return this.getBlock(x, y, z) === WATER;
+    const t = this.getBlock(x, y, z);
+    return t === WATER || t === WATER_SOURCE;
   }
 
   getWalkableGroundY(x: number, z: number, nearY?: number, headroom = 2): number | null {
@@ -112,7 +132,7 @@ export class TerrainQuery {
 
     const isStandableAt = (y: number): boolean => {
       const floor = this.getBlock(bx, y, bz);
-      if (floor === AIR || floor === WATER || floor === BERRY_BUSH_RIPE || floor === BERRY_BUSH_EMPTY) {
+      if (floor === AIR || floor === WATER || floor === WATER_SOURCE || floor === BERRY_BUSH_RIPE || floor === BERRY_BUSH_EMPTY) {
         return false;
       }
       if (this.isLeaves(floor)) return false;

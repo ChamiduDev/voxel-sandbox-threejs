@@ -9,6 +9,7 @@ import {
   PROGRAMMABLE_BLOCK,
   getSurfaceHeight,
 } from '../../../engine/src/world/TerrainGenerator.js';
+import { WaterAdapter, WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
 import {
   CircuitAdapter,
   CircuitSimulator,
@@ -66,8 +67,7 @@ export class MapRoom {
   private pendingWireAxisChanges: Array<{ x: number; y: number; z: number; axis: string }> = [];
   private pendingLampColorChanges: Array<{ x: number; y: number; z: number; colorIdx: number }> = [];
   private pendingProgrammableChanges: Array<ProgrammableGateConfig & { removed?: boolean }> = [];
-  private waterFlowQueue: Array<{ x: number; y: number; z: number; depth: number }> = [];
-  private waterFlowSeen = new Set<string>();
+  private waterSimulator = new WaterSimulator();
   private primedTnt = new Map<string, { x: number; y: number; z: number; explodeAtMs: number; playerId: string }>();
   private programmableBlocks = new Map<string, ProgrammableGateConfig>();
   private wireAxes = new Map<string, string>();
@@ -814,9 +814,7 @@ export class MapRoom {
         } else {
           this.berryTimers.delete(key);
         }
-        if (blockType === WATER) {
-          this.enqueueWaterFlow(x, y, z, 0);
-        } else if (blockType === AIR) {
+        if (blockType === AIR) {
           if (this.programmableBlocks.delete(key)) {
             this.pendingProgrammableChanges.push({
               x,
@@ -834,12 +832,8 @@ export class MapRoom {
           this.primedTnt.delete(key);
           this.wireAxes.delete(key);
           this.blockColors.delete(key);
-          for (const [nx, ny, nz] of [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1], [x, y + 1, z]]) {
-            if (this.getBlockAt(nx, ny, nz) === WATER) {
-              this.enqueueWaterFlow(nx, ny, nz, 0);
-            }
-          }
         }
+        this.waterSimulator.onBlockChanged(this.getWaterAdapter(), x, y, z, blockType);
         this.dirty = true;
         this.pendingBlockChanges.push({
           x,
@@ -1140,60 +1134,26 @@ export class MapRoom {
     return this.blockStore.get(x, y, z) ?? AIR;
   }
 
-  private enqueueWaterFlow(x: number, y: number, z: number, depth = 0): void {
-    if (y < MIN_Y || y >= MAX_Y) return;
-    const key = `${x},${y},${z}`;
-    if (this.waterFlowSeen.has(key)) return;
-    this.waterFlowSeen.add(key);
-    this.waterFlowQueue.push({ x, y, z, depth });
-  }
-
-  private stepWaterFlow(maxOps = 24): void {
-    let ops = 0;
-    while (this.waterFlowQueue.length > 0 && ops < maxOps) {
-      const cell = this.waterFlowQueue.shift()!;
-      this.waterFlowSeen.delete(`${cell.x},${cell.y},${cell.z}`);
-      if (this.getBlockAt(cell.x, cell.y, cell.z) !== WATER) continue;
-      ops++;
-
-      if (cell.y > MIN_Y + 1 && this.getBlockAt(cell.x, cell.y - 1, cell.z) === AIR) {
-        this.blockStore.set(cell.x, cell.y - 1, cell.z, WATER);
+  private getWaterAdapter(): WaterAdapter {
+    return {
+      minY: MIN_Y,
+      maxY: MAX_Y - 1,
+      getBlock: (x, y, z) => this.getBlockAt(x, y, z),
+      setBlock: (x, y, z, type) => {
+        this.blockStore.set(x, y, z, type);
         this.dirty = true;
         this.pendingBlockChanges.push({
-          x: cell.x,
-          y: cell.y - 1,
-          z: cell.z,
-          type: WATER,
+          x,
+          y,
+          z,
+          type,
           playerId: 'system',
           timestamp: Date.now(),
         });
-        this.enqueueWaterFlow(cell.x, cell.y - 1, cell.z, 0);
-        continue;
-      }
-
-      if (cell.depth < 7) {
-        for (const [nx, ny, nz] of [
-          [cell.x + 1, cell.y, cell.z],
-          [cell.x - 1, cell.y, cell.z],
-          [cell.x, cell.y, cell.z + 1],
-          [cell.x, cell.y, cell.z - 1],
-        ]) {
-          if (this.getBlockAt(nx, ny, nz) === AIR) {
-            this.blockStore.set(nx, ny, nz, WATER);
-            this.dirty = true;
-            this.pendingBlockChanges.push({
-              x: nx,
-              y: ny,
-              z: nz,
-              type: WATER,
-              playerId: 'system',
-              timestamp: Date.now(),
-            });
-            this.enqueueWaterFlow(nx, ny, nz, cell.depth + 1);
-          }
-        }
-      }
-    }
+      },
+      isNaturalWater: (x, y, z) =>
+        Boolean(this.terrain && typeof this.terrain.getGeneratedBlock === 'function' && this.terrain.getGeneratedBlock(x, y, z) === WATER),
+    };
   }
 
   private explodeAt(cx: number, cy: number, cz: number, radius = 3.5, playerId = 'system'): void {
@@ -1269,8 +1229,8 @@ export class MapRoom {
     // Active players present: simulate entities only within 0.5 KM (500 blocks) of each player
     this.simulateEntities(dt);
 
-    if (this.tickCount % 3 === 0 && this.waterFlowQueue.length > 0) {
-      this.stepWaterFlow(24);
+    if (this.tickCount % 3 === 0 && this.waterSimulator.hasPendingWork) {
+      this.waterSimulator.step(this.getWaterAdapter(), 24, 16);
     }
     if (this.primedTnt.size > 0) {
       for (const [key, tnt] of this.primedTnt.entries()) {

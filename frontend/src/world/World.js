@@ -15,6 +15,7 @@ import {
   isRedstoneConductive,
   isRedstonePowerSource
 } from '../../../engine/src/world/CircuitSimulator.js';
+import { WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                         */
@@ -79,6 +80,7 @@ export const REDSTONE_LAMP_OFF = 48;
 export const REDSTONE_LAMP_ON = 49;
 export const PROGRAMMABLE_BLOCK = 50;
 export const GLOWING_LAMP = 51;
+export const WATER_SOURCE = 52;
 
 export const LAMP_PALETTE = [
   { name: 'Warm White', hex: 0xffe49e },
@@ -156,7 +158,8 @@ export const BLOCK_DEFS = {
   [REDSTONE_LAMP_OFF]:{ name: 'Redstone Lamp',    top: 'redstone_lamp_off',side: 'redstone_lamp_off',bottom: 'redstone_lamp_off',hardness: 0.65, solid: true,  opaque: true,  color: 0x16181e },
   [REDSTONE_LAMP_ON]: { name: 'Redstone Lamp (On)',top:'redstone_lamp_on', side: 'redstone_lamp_on', bottom: 'redstone_lamp_on', hardness: 0.65, solid: true,  opaque: true,  color: 0xffe080 },
   [PROGRAMMABLE_BLOCK]:{name: 'Programmable Gate',top: 'programmable_block',side:'programmable_block',bottom:'programmable_block',hardness:1.20,solid:true, opaque: true,  color: 0x38daf5 },
-  [GLOWING_LAMP]:     { name: 'Glowing Lamp',     top: 'glowing_lamp',     side: 'glowing_lamp',     bottom: 'glowing_lamp',     hardness: 0.65, solid: true,  opaque: true,  color: 0xffe49e }
+  [GLOWING_LAMP]:     { name: 'Glowing Lamp',     top: 'glowing_lamp',     side: 'glowing_lamp',     bottom: 'glowing_lamp',     hardness: 0.65, solid: true,  opaque: true,  color: 0xffe49e },
+  [WATER_SOURCE]:     { name: 'Water Source',     top: 'water_source',     side: 'water_source',     bottom: 'water_source',     hardness: 0.50, solid: false, opaque: false, color: 0x1d4ed8 }
 };
 
 /* ------------------------------------------------------------------ */
@@ -277,8 +280,7 @@ export class World {
     this.beds = new Map();
     this.bedCellToId = new Map();
     this.craftingTableLinks = new Map();
-    this.waterFlowQueue = [];
-    this.waterFlowSeen = new Set();
+    this.waterSimulator = new WaterSimulator();
     this.waterTickAccum = 0;
     this.primedTnt = new Map();
     this.recentExplosions = new Map();
@@ -567,69 +569,26 @@ export class World {
       this.triggerRedstoneAround(x, y, z, type);
     }
     if (recordMod && !this.streamingMode) {
-      if (type === WATER) {
-        this.enqueueWaterFlow(x, y, z, 0);
-      } else if (type === AIR) {
-        const check = [
-          [x + 1, y, z],
-          [x - 1, y, z],
-          [x, y, z + 1],
-          [x, y, z - 1],
-          [x, y + 1, z]
-        ];
-        for (const [nx, ny, nz] of check) {
-          if (this.getBlock(nx, ny, nz) === WATER) {
-            this.enqueueWaterFlow(nx, ny, nz, 0);
-          }
-        }
-      }
+      this.waterSimulator.onBlockChanged(this.getWaterAdapter(), x, y, z, type);
     }
     return true;
   }
 
-  enqueueWaterFlow(x, y, z, depth = 0) {
-    if (y < 0 || y >= WORLD_HEIGHT) return;
-    const key = `${x},${y},${z}`;
-    if (this.waterFlowSeen.has(key)) return;
-    this.waterFlowSeen.add(key);
-    this.waterFlowQueue.push({ x, y, z, depth });
-  }
-
-  stepWaterFlow(maxOps = 32) {
-    let ops = 0;
-    while (this.waterFlowQueue.length > 0 && ops < maxOps) {
-      const cell = this.waterFlowQueue.shift();
-      this.waterFlowSeen.delete(`${cell.x},${cell.y},${cell.z}`);
-      if (this.getBlock(cell.x, cell.y, cell.z) !== WATER) continue;
-      ops++;
-
-      // 1. Flow straight downhill first (resets horizontal spread budget)
-      if (cell.y > 0 && this.getBlock(cell.x, cell.y - 1, cell.z) === AIR) {
-        this.setBlock(cell.x, cell.y - 1, cell.z, WATER, true);
-        this.enqueueWaterFlow(cell.x, cell.y - 1, cell.z, 0);
-        continue;
-      }
-
-      // 2. Spread horizontally up to 7 blocks from source or waterfall drop
-      if (cell.depth < 7) {
-        const dirs = [
-          [cell.x + 1, cell.y, cell.z],
-          [cell.x - 1, cell.y, cell.z],
-          [cell.x, cell.y, cell.z + 1],
-          [cell.x, cell.y, cell.z - 1]
-        ];
-        for (const [nx, ny, nz] of dirs) {
-          if (this.getBlock(nx, ny, nz) === AIR) {
-            this.setBlock(nx, ny, nz, WATER, true);
-            this.enqueueWaterFlow(nx, ny, nz, cell.depth + 1);
-          }
-        }
-      }
-    }
+  getWaterAdapter() {
+    return {
+      minY: 0,
+      maxY: WORLD_HEIGHT - 1,
+      getBlock: (x, y, z) => this.getBlock(x, y, z),
+      setBlock: (x, y, z, type) => {
+        this.setBlock(x, y, z, type, true);
+      },
+      isNaturalWater: (x, y, z) =>
+        this.getBlock(x, y, z) === WATER && !this.modifiedBlocks.has(`${x},${y},${z}`)
+    };
   }
 
   fillWaterFrom(startX, startY, startZ) {
-    this.enqueueWaterFlow(startX, startY, startZ, 0);
+    this.waterSimulator.enqueueFlow(startX, startY, startZ, 0);
   }
 
   triggerRedstoneAround(x, y, z, type) {
@@ -1422,6 +1381,12 @@ export class World {
     let mat;
     if (type === WATER) {
       mat = this.stylizedWater.material;
+    } else if (type === WATER_SOURCE) {
+      mat = new THREE.MeshLambertMaterial({
+        map: this.atlas.texture,
+        transparent: true,
+        opacity: 0.88
+      });
     } else if (type === GLASS || type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY) {
       mat = new THREE.MeshLambertMaterial({
         map: this.atlas.texture,
@@ -1606,7 +1571,7 @@ export class World {
 
     const shouldEmit = (nx, ny, nz) => {
       const nb = this.getBlock(nx, ny, nz);
-      return nb !== WATER && !this.isOpaque(nb);
+      return nb !== WATER && nb !== WATER_SOURCE && !this.isOpaque(nb);
     };
 
     for (let i = 0; i < waterBlocks.length; i += 3) {
@@ -1710,11 +1675,11 @@ export class World {
   update(dt = 0) {
     this.grassBlades.update(dt);
     this.stylizedWater.update(dt);
-    if (dt > 0 && !this.streamingMode && this.waterFlowQueue.length > 0) {
+    if (dt > 0 && !this.streamingMode && this.waterSimulator.hasPendingWork) {
       this.waterTickAccum += dt;
       if (this.waterTickAccum >= 0.14) {
         this.waterTickAccum = 0;
-        this.stepWaterFlow(32);
+        this.waterSimulator.step(this.getWaterAdapter(), 32, 16);
       }
     }
     if (dt > 0 && this.primedTnt.size > 0) {
