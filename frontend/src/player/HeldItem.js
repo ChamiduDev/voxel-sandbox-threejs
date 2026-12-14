@@ -175,17 +175,22 @@ export class ItemMeshBuilder {
 export function applyThirdPersonItemPose(mesh, item) {
   if (!mesh) return;
   if (isTool(item) || item === ITEM_STICK) {
-    mesh.rotation.set(0.65, 0, 0);
-    mesh.position.set(0, -0.04, -0.04);
+    // Negative X tilts +Y handle forward (-Z) out of the fist without clipping the forearm
+    mesh.rotation.set(-0.95, 0, 0);
+    mesh.position.set(0, -0.02, -0.02);
   } else if (item === ITEM_TORCH) {
-    mesh.rotation.set(0.55, 0, 0);
-    mesh.position.set(0, -0.02, -0.05);
+    mesh.rotation.set(-0.45, 0, 0);
+    mesh.position.set(0, -0.02, -0.02);
   } else if (item === ITEM_DOOR) {
-    mesh.rotation.set(0.25, 0.35, 0);
-    mesh.position.set(0, 0.02, -0.06);
+    mesh.rotation.set(-0.25, 0.35, 0);
+    mesh.position.set(0, 0.02, -0.08);
   } else if (isFood(item)) {
-    mesh.rotation.set(0.2, 0.4, 0.1);
-    mesh.position.set(0, 0.04, -0.06);
+    mesh.rotation.set(-0.2, 0.45, 0.1);
+    mesh.position.set(0, 0.02, -0.08);
+  } else {
+    // Blocks (0.26 scale -> half-extent 0.13): sit flush in front of the hand
+    mesh.rotation.set(0.15, 0.55, 0.05);
+    mesh.position.set(0, 0.0, -0.11);
   }
 }
 
@@ -204,8 +209,8 @@ export class HeldItem {
 
     /* ---------------- Third-person mount (attached to rightArmPivot) ---------------- */
     this.tpMount = new THREE.Group();
-    this.tpMount.position.set(0.0, -0.52, -0.14);
-    this.tpMount.rotation.set(0.25, 0, 0);
+    this.tpMount.position.set(0.0, -0.54, -0.13);
+    this.tpMount.rotation.set(0, 0, 0);
     rightArmPivot.add(this.tpMount);
 
     /* ---------------- First-person viewmodel (attached to camera) ---------------- */
@@ -230,8 +235,8 @@ export class HeldItem {
 
     /* ---------------- Left-hand (off-hand) Torch ---------------- */
     this.tpLeftTorch = this.builder.buildTorchMesh();
-    this.tpLeftTorch.position.set(0.0, -0.52, -0.14);
-    this.tpLeftTorch.rotation.set(0.25, 0, 0);
+    this.tpLeftTorch.position.set(0.0, -0.54, -0.15);
+    this.tpLeftTorch.rotation.set(-0.45, 0, 0);
     this.tpLeftTorch.visible = false;
     if (leftArmPivot) leftArmPivot.add(this.tpLeftTorch);
 

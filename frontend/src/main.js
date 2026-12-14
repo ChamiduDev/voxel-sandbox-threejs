@@ -97,6 +97,8 @@ let worldLoopStarted = false;
 
 let isResetting = false;
 let autoSaveTimer = 15;
+let wasInWater = false;
+let waterRippleCooldown = 0;
 
 function updateOverlayButtons() {
   const hasSave = saveManager.hasSave();
@@ -843,6 +845,14 @@ function animate() {
   mobManager.update(dt);
   world.update(dt);
   environment.update(dt, player.position);
+  world.syncGrassEnvironment(environment.sunLight, environment.rainAmount);
+
+  if (waterRippleCooldown > 0) waterRippleCooldown -= dt;
+  if (player.inWater && (!wasInWater || (player.moving && waterRippleCooldown <= 0))) {
+    world.triggerWaterRipple(player.position.x, player.position.z);
+    waterRippleCooldown = 0.55;
+  }
+  wasInWater = player.inWater;
 
   const nearestNpc = mobManager.getNearestNpc(4.5);
   const modalOpen =

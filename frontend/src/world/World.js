@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { TILES, ATLAS_GRID, createBlockAtlas, mulberry32 } from './Textures.js';
+import { GrassBlades } from './GrassBlades.js';
+import { StylizedWater } from './WaterMaterial.js';
 import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
 
 /* ------------------------------------------------------------------ */
@@ -199,6 +201,8 @@ export class World {
     this.atlas = createBlockAtlas();
     this.geometryCache = new Map();
     this.materialCache = new Map();
+    this.grassBlades = new GrassBlades();
+    this.stylizedWater = new StylizedWater();
 
     for (let cz = 0; cz < this.chunksZ; cz++) {
       for (let cx = 0; cx < this.chunksX; cx++) {
@@ -845,13 +849,7 @@ export class World {
     if (this.materialCache.has(type)) return this.materialCache.get(type);
     let mat;
     if (type === WATER) {
-      mat = new THREE.MeshLambertMaterial({
-        map: this.atlas.texture,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-        side: THREE.DoubleSide
-      });
+      mat = this.stylizedWater.material;
     } else if (type === GLASS || type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY) {
       mat = new THREE.MeshLambertMaterial({
         map: this.atlas.texture,
@@ -889,6 +887,8 @@ export class World {
     chunk.meshes.clear();
 
     const buckets = new Map();
+    const grassTops = [];
+    const waterBlocks = [];
     const baseX = chunk.cx * CHUNK_SIZE;
     const baseY = chunk.isCubic ? chunk.cy * CHUNK_SIZE : 0;
     const baseZ = chunk.cz * CHUNK_SIZE;
@@ -903,9 +903,22 @@ export class World {
           const wx = baseX + x;
           const wz = baseZ + z;
           if (!this.isVisible(wx, wy, wz, type)) continue;
+
+          if (type === WATER) {
+            waterBlocks.push(wx, wy, wz);
+            continue;
+          }
+
           let arr = buckets.get(type);
           if (!arr) { arr = []; buckets.set(type, arr); }
           arr.push(wx + 0.5, wy + 0.5, wz + 0.5);
+
+          if (type === GRASS) {
+            const above = this.getBlock(wx, wy + 1, wz);
+            if (!this.isOpaque(above) && above !== WATER) {
+              grassTops.push(wx, wy + 1, wz);
+            }
+          }
         }
       }
     }
@@ -932,9 +945,118 @@ export class World {
       this.group.add(mesh);
       chunk.meshes.set(type, mesh);
     }
+
+    if (grassTops.length > 0) {
+      const grassMesh = this.grassBlades.buildChunkMesh(grassTops);
+      if (grassMesh) {
+        this.group.add(grassMesh);
+        chunk.meshes.set('grass_blades', grassMesh);
+      }
+    }
+
+    if (waterBlocks.length > 0) {
+      const waterMesh = this.buildWaterMesh(waterBlocks);
+      if (waterMesh) {
+        this.group.add(waterMesh);
+        chunk.meshes.set(WATER, waterMesh);
+      }
+    }
+  }
+
+  /**
+   * Builds a single face-culled BufferGeometry mesh for all visible WATER
+   * blocks in a chunk so connected water blocks have no internal walls.
+   */
+  buildWaterMesh(waterBlocks) {
+    const positions = [];
+    const normals = [];
+    const indices = [];
+
+    const pushQuad = (
+      x0, y0, z0,
+      x1, y1, z1,
+      x2, y2, z2,
+      x3, y3, z3,
+      nx, ny, nz
+    ) => {
+      const base = positions.length / 3;
+      positions.push(
+        x0, y0, z0,
+        x1, y1, z1,
+        x2, y2, z2,
+        x3, y3, z3
+      );
+      normals.push(
+        nx, ny, nz,
+        nx, ny, nz,
+        nx, ny, nz,
+        nx, ny, nz
+      );
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+
+    const shouldEmit = (nx, ny, nz) => {
+      const nb = this.getBlock(nx, ny, nz);
+      return nb !== WATER && !this.isOpaque(nb);
+    };
+
+    for (let i = 0; i < waterBlocks.length; i += 3) {
+      const wx = waterBlocks[i];
+      const wy = waterBlocks[i + 1];
+      const wz = waterBlocks[i + 2];
+
+      if (shouldEmit(wx, wy + 1, wz)) {
+        const y = wy + 1;
+        pushQuad(wx, y, wz, wx, y, wz + 1, wx + 1, y, wz + 1, wx + 1, y, wz, 0, 1, 0);
+      }
+      if (shouldEmit(wx, wy - 1, wz)) {
+        const y = wy;
+        pushQuad(wx, y, wz, wx + 1, y, wz, wx + 1, y, wz + 1, wx, y, wz + 1, 0, -1, 0);
+      }
+      if (shouldEmit(wx + 1, wy, wz)) {
+        const x = wx + 1;
+        pushQuad(x, wy, wz + 1, x, wy, wz, x, wy + 1, wz, x, wy + 1, wz + 1, 1, 0, 0);
+      }
+      if (shouldEmit(wx - 1, wy, wz)) {
+        const x = wx;
+        pushQuad(x, wy, wz, x, wy, wz + 1, x, wy + 1, wz + 1, x, wy + 1, wz, -1, 0, 0);
+      }
+      if (shouldEmit(wx, wy, wz + 1)) {
+        const z = wz + 1;
+        pushQuad(wx, wy, z, wx + 1, wy, z, wx + 1, wy + 1, z, wx, wy + 1, z, 0, 0, 1);
+      }
+      if (shouldEmit(wx, wy, wz - 1)) {
+        const z = wz;
+        pushQuad(wx + 1, wy, z, wx, wy, z, wx, wy + 1, z, wx + 1, wy + 1, z, 0, 0, -1);
+      }
+    }
+
+    if (positions.length === 0) return null;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setIndex(indices);
+    geo.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geo, this.getMaterial(WATER));
+    mesh.frustumCulled = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.dispose = () => geo.dispose();
+    return mesh;
+  }
+
+  syncGrassEnvironment(sunLight, rainAmount = 0) {
+    this.grassBlades.syncEnvironment(sunLight, rainAmount);
+  }
+
+  triggerWaterRipple(x, z) {
+    this.stylizedWater.triggerRipple(x, z);
   }
 
   update(dt = 0) {
+    this.grassBlades.update(dt);
+    this.stylizedWater.update(dt);
     // Regrow harvested berry bushes after their timer finishes
     if (dt > 0 && this.berryTimers.size > 0) {
       for (const [key, remaining] of this.berryTimers) {

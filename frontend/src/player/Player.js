@@ -469,23 +469,23 @@ export class Player {
     leftLegPivot.rotation.x = legSwing;
     rightLegPivot.rotation.x = -legSwing;
 
-    // Right arm: eating or tool swing overrides walk swing
+    // Right arm: eating or tool swing overrides walk swing (positive X = forward toward -Z)
     if (this.eatTimer > 0) {
       const t = 1 - this.eatTimer / this.eatDuration;
       const munch = Math.sin(t * Math.PI * 6) * 0.22;
-      rightArmPivot.rotation.x = -1.35 + munch;
-      rightArmPivot.rotation.z = 0.42;
+      rightArmPivot.rotation.x = 1.35 + munch;
+      rightArmPivot.rotation.z = -0.38;
     } else if (this.swingTimer > 0) {
       const t = 1 - this.swingTimer / this.swingDuration;
-      rightArmPivot.rotation.x = -1.75 + Math.sin(t * Math.PI) * 1.45;
-      rightArmPivot.rotation.z = -0.18;
+      rightArmPivot.rotation.x = 1.65 - Math.sin(t * Math.PI) * 1.35;
+      rightArmPivot.rotation.z = -0.15;
     } else {
       // Slight forward hold pose when carrying a tool/block/food
-      rightArmPivot.rotation.x = -0.35 - legSwing * 0.7;
+      rightArmPivot.rotation.x = 0.35 + legSwing * 0.65;
       rightArmPivot.rotation.z = 0;
     }
 
-    leftArmPivot.rotation.x = this.leftHandTorch ? -0.45 + legSwing * 0.25 : legSwing * 0.8;
+    leftArmPivot.rotation.x = this.leftHandTorch ? 0.45 - legSwing * 0.25 : -legSwing * 0.8;
     leftArmPivot.rotation.z = 0;
 
     // Idle breathing
