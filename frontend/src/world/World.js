@@ -364,6 +364,14 @@ export class World {
     this.beds.clear();
     this.bedCellToId.clear();
     this.craftingTableLinks.clear();
+    this.wireAxes.clear();
+    this.blockColors.clear();
+    this.programmableConfigs.clear();
+    for (const mesh of this.lampGlowMeshes.values()) {
+      this.group.remove(mesh);
+      mesh.material.dispose();
+    }
+    this.lampGlowMeshes.clear();
 
     this.streamingMode = true;
     this.worldSize = worldSize;
@@ -1004,6 +1012,14 @@ export class World {
     this.beds.clear();
     this.bedCellToId.clear();
     this.craftingTableLinks.clear();
+    this.wireAxes.clear();
+    this.blockColors.clear();
+    this.programmableConfigs.clear();
+    for (const mesh of this.lampGlowMeshes.values()) {
+      this.group.remove(mesh);
+      mesh.material.dispose();
+    }
+    this.lampGlowMeshes.clear();
     this.wireAxes.clear();
     this.blockColors.clear();
     this.programmableConfigs.clear();

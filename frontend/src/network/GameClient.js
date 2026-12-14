@@ -643,12 +643,20 @@ export class GameClient {
         this.world.wireAxes.clear();
         for (const [k, axis] of msg.wireAxes) {
           this.world.wireAxes.set(k, axis);
+          const [wx, wy, wz] = k.split(',').map(Number);
+          const cKey = `${Math.floor(wx / 16)},${Math.floor(wy / 16)},${Math.floor(wz / 16)}`;
+          if (this.world.hasStreamingChunk?.(Math.floor(wx / 16), Math.floor(wy / 16), Math.floor(wz / 16))) {
+            this.world.dirtyChunks?.add(cKey);
+          }
         }
       }
       if (Array.isArray(msg.blockColors) && this.world?.blockColors) {
         this.world.blockColors.clear();
         for (const [k, colorIdx] of msg.blockColors) {
           this.world.blockColors.set(k, colorIdx);
+          const [bx, by, bz] = k.split(',').map(Number);
+          const b = this.world.getBlock(bx, by, bz);
+          this.world.syncLampVisual?.(bx, by, bz, b);
         }
       }
       if (Array.isArray(msg.programmableBlocks) && this.world?.programmableConfigs) {
