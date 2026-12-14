@@ -1380,14 +1380,8 @@ export class World {
   getMaterial(type) {
     if (this.materialCache.has(type)) return this.materialCache.get(type);
     let mat;
-    if (type === WATER) {
+    if (type === WATER || type === WATER_SOURCE) {
       mat = this.stylizedWater.material;
-    } else if (type === WATER_SOURCE) {
-      mat = new THREE.MeshLambertMaterial({
-        map: this.atlas.texture,
-        transparent: true,
-        opacity: 0.88
-      });
     } else if (type === GLASS || type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY) {
       mat = new THREE.MeshLambertMaterial({
         map: this.atlas.texture,
@@ -1442,7 +1436,7 @@ export class World {
           const wz = baseZ + z;
           if (!this.isVisible(wx, wy, wz, type)) continue;
 
-          if (type === WATER) {
+          if (type === WATER || type === WATER_SOURCE) {
             waterBlocks.push(wx, wy, wz);
             continue;
           }

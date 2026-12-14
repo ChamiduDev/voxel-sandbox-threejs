@@ -196,6 +196,19 @@ export class BlockInteraction {
     this.highlight.renderOrder = 2;
     scene.add(this.highlight);
 
+    this.waterSourceHighlight = new THREE.Mesh(
+      new THREE.BoxGeometry(1.01, 1.01, 1.01),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false
+      })
+    );
+    this.waterSourceHighlight.visible = false;
+    this.waterSourceHighlight.renderOrder = 3;
+    scene.add(this.waterSourceHighlight);
+
     /* Crack overlay */
     this.crackMat = new THREE.MeshBasicMaterial({
       map: createCrackTexture(),
@@ -306,6 +319,7 @@ export class BlockInteraction {
     this.attackCooldown = 0;
     this.eatCooldown = 0;
     this.highlight.visible = false;
+    this.waterSourceHighlight.visible = false;
     this.resetMining();
     for (let i = 0; i < this.particles.items.length; i++) {
       this.particles.items[i].life = 0;
@@ -322,6 +336,7 @@ export class BlockInteraction {
 
     if (this.player.dead) {
       this.highlight.visible = false;
+      this.waterSourceHighlight.visible = false;
       this.crackMesh.visible = false;
       this.hud.setMiningProgress(0);
       this.leftJustPressed = false;
@@ -354,6 +369,18 @@ export class BlockInteraction {
     } else {
       this.targetKey = '';
       this.highlight.visible = false;
+    }
+
+    const waterHit = this.raycast(this._origin, this._dir, this.maxDistance, true);
+    if (
+      waterHit &&
+      waterHit.type === WATER_SOURCE &&
+      (!this.target || waterHit.dist <= this.target.dist)
+    ) {
+      this.waterSourceHighlight.visible = true;
+      this.waterSourceHighlight.position.set(waterHit.x + 0.5, waterHit.y + 0.5, waterHit.z + 0.5);
+    } else {
+      this.waterSourceHighlight.visible = false;
     }
 
     // Attack mob if targeting one, otherwise mine block
