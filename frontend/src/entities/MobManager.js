@@ -1284,7 +1284,7 @@ export class MobManager {
 
   _findContainedPool(bx, by, bz) {
     if (!this._isWaterAt(bx, by, bz)) return null;
-    if (this.world.getBlock(bx, by + 1, bz) !== AIR) return null;
+    if (this._isWaterAt(bx, by + 1, bz)) return null;
 
     const MAX_SCAN = 256;
     const isNatural = by <= WATER_LEVEL;
@@ -1299,7 +1299,7 @@ export class MobManager {
       }
       const [cx, cz] = queue[head++];
       if (this.world.getBlock(cx, by - 1, cz) === AIR) return null;
-      if (this.world.getBlock(cx, by + 1, cz) !== AIR) continue;
+      if (this._isWaterAt(cx, by + 1, cz)) continue;
       cells.push([cx, by, cz]);
 
       for (const [nx, nz] of [
@@ -1322,7 +1322,7 @@ export class MobManager {
     return cells.length >= 3 ? cells : null;
   }
 
-  ensureFishInContainedPools(maxFish = 16) {
+  ensureFishInContainedPools(maxFish = 48) {
     const px = this.player.position.x;
     const py = this.player.position.y;
     const pz = this.player.position.z;
@@ -1340,11 +1340,11 @@ export class MobManager {
     const maxZ = Math.min(WORLD_SIZE - 2, Math.floor(pz) + 24);
 
     for (let y = minY; y <= maxY && fishCount < maxFish; y++) {
-      for (let z = minZ; z <= maxZ && fishCount < maxFish; z += 2) {
-        for (let x = minX; x <= maxX && fishCount < maxFish; x += 2) {
+      for (let z = minZ; z <= maxZ && fishCount < maxFish; z++) {
+        for (let x = minX; x <= maxX && fishCount < maxFish; x++) {
           const ck = `${x},${y},${z}`;
           if (checked.has(ck)) continue;
-          if (!this._isWaterAt(x, y, z) || this.world.getBlock(x, y + 1, z) !== AIR) continue;
+          if (!this._isWaterAt(x, y, z) || this._isWaterAt(x, y + 1, z)) continue;
 
           const pool = this._findContainedPool(x, y, z);
           if (!pool) continue;
@@ -1615,7 +1615,7 @@ export class MobManager {
       if (rabbitCount < 3) this.spawnLocalEcosystemMob('rabbit', 8);
       if (deerCount < 2) this.spawnLocalEcosystemMob('deer', 12);
       if (!nowNight && birdCount < 3) this.spawnLocalEcosystemMob('bird', 10);
-      if (fishCount < 16) this.ensureFishInContainedPools(16);
+      if (fishCount < 48) this.ensureFishInContainedPools(48);
       if (npcCount < 1) this.spawnLocalEcosystemMob('npc', 8);
     }
   }

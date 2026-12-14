@@ -215,7 +215,7 @@ export class EntitySimulator {
    */
   private findContainedPool(bx: number, by: number, bz: number): Array<[number, number, number]> | null {
     if (!this.terrain.isWater(bx, by, bz)) return null;
-    if (this.terrain.getBlock(bx, by + 1, bz) !== AIR) return null;
+    if (this.terrain.isWater(bx, by + 1, bz)) return null;
 
     const MAX_SCAN = 256;
     const isNatural = by <= WATER_LEVEL;
@@ -230,7 +230,7 @@ export class EntitySimulator {
       }
       const [cx, cz] = queue[head++];
       if (this.terrain.getBlock(cx, by - 1, cz) === AIR) return null;
-      if (this.terrain.getBlock(cx, by + 1, cz) !== AIR) continue;
+      if (this.terrain.isWater(cx, by + 1, cz)) continue;
       cells.push([cx, by, cz]);
 
       for (const [nx, nz] of [
@@ -266,7 +266,7 @@ export class EntitySimulator {
     for (const e of entities.values()) {
       if (e.kind !== 'fish') continue;
       const dSq = (e.x - px) ** 2 + (e.z - pz) ** 2;
-      if (dSq <= 96 * 96) {
+      if (dSq <= 48 * 48) {
         existingFish++;
         fishPositions.push([e.x, e.y, e.z]);
       }
@@ -276,18 +276,18 @@ export class EntitySimulator {
     const checkedCells = new Set<string>();
     const minY = Math.max(MIN_Y + 2, Math.floor(py) - 14);
     const maxY = Math.min(MAX_Y - 2, Math.floor(py) + 14);
-    const minX = Math.floor(px) - 42;
-    const maxX = Math.floor(px) + 42;
-    const minZ = Math.floor(pz) - 42;
-    const maxZ = Math.floor(pz) + 42;
+    const minX = Math.floor(px) - 36;
+    const maxX = Math.floor(px) + 36;
+    const minZ = Math.floor(pz) - 36;
+    const maxZ = Math.floor(pz) + 36;
 
     let spawnedAny = false;
     for (let y = minY; y <= maxY && existingFish < maxFishNearby; y++) {
-      for (let z = minZ; z <= maxZ && existingFish < maxFishNearby; z += 2) {
-        for (let x = minX; x <= maxX && existingFish < maxFishNearby; x += 2) {
+      for (let z = minZ; z <= maxZ && existingFish < maxFishNearby; z++) {
+        for (let x = minX; x <= maxX && existingFish < maxFishNearby; x++) {
           const ck = `${x},${y},${z}`;
           if (checkedCells.has(ck)) continue;
-          if (!this.terrain.isWater(x, y, z) || this.terrain.getBlock(x, y + 1, z) !== AIR) continue;
+          if (!this.terrain.isWater(x, y, z) || this.terrain.isWater(x, y + 1, z)) continue;
 
           const pool = this.findContainedPool(x, y, z);
           if (!pool) continue;

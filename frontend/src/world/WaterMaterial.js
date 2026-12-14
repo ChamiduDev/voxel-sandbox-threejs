@@ -210,8 +210,8 @@ export function createWaterUniforms() {
     uMidColor: { value: new THREE.Color('#59c0e8') },
     uMidPos: { value: 0.31 },
     uHighlight: { value: new THREE.Color('#ffffff') },
-    uOpacity: { value: 0.92 },
-    uDeepOpacity: { value: 0.52 },
+    uOpacity: { value: 0.58 },
+    uDeepOpacity: { value: 0.42 },
     uWorleyFadeDist: { value: 24.0 },
     uWorleyMaxDist: { value: 36.0 },
 
