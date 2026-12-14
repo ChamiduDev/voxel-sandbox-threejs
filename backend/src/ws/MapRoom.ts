@@ -1055,7 +1055,7 @@ export class MapRoom {
           const bz = cz + dz;
           if (by <= MIN_Y || by >= MAX_Y) continue;
           const b = this.getBlockAt(bx, by, bz);
-          if (b === AIR || b === OBSIDIAN) continue;
+          if (b === AIR) continue;
           if (b === TNT && !(dx === 0 && dy === 0 && dz === 0)) {
             const k = `${bx},${by},${bz}`;
             if (!this.primedTnt.has(k)) {

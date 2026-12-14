@@ -297,6 +297,7 @@ export class World {
     this._updatingRedstone = false;
     this.onExplosion = null;
     this.onTntIgnite = null;
+    this.onTntFuseTick = null;
     this.treePositions = [];
     this.seed = 0;
 
@@ -676,7 +677,7 @@ export class World {
     const key = `${x},${y},${z}`;
     if (this.primedTnt.has(key)) return false;
     if (this.getBlock(x, y, z) !== TNT) return false;
-    this.primedTnt.set(key, { x, y, z, fuse });
+    this.primedTnt.set(key, { x, y, z, fuse, sparkAccum: 0 });
     if (this.onTntIgnite) this.onTntIgnite(x, y, z);
     return true;
   }
@@ -686,24 +687,31 @@ export class World {
     const rSq = radius * radius;
     const minY = this.streamingMode ? MIN_Y + 1 : 1;
     const maxY = this.streamingMode ? MAX_Y - 1 : WORLD_HEIGHT - 1;
-    for (let dx = -rCeil; dx <= rCeil; dx++) {
-      for (let dy = -rCeil; dy <= rCeil; dy++) {
-        for (let dz = -rCeil; dz <= rCeil; dz++) {
-          if (dx * dx + dy * dy + dz * dz > rSq) continue;
-          const bx = cx + dx;
-          const by = cy + dy;
-          const bz = cz + dz;
-          if (by < minY || by > maxY) continue;
-          const b = this.getBlock(bx, by, bz);
-          if (b === AIR || b === OBSIDIAN) continue;
-          if (b === TNT && !(dx === 0 && dy === 0 && dz === 0)) {
-            this.igniteTNT(bx, by, bz, 0.35);
-            continue;
+    const prevUpdating = this._updatingRedstone;
+    this._updatingRedstone = true;
+    try {
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        for (let dy = -rCeil; dy <= rCeil; dy++) {
+          for (let dz = -rCeil; dz <= rCeil; dz++) {
+            if (dx * dx + dy * dy + dz * dz > rSq) continue;
+            const bx = cx + dx;
+            const by = cy + dy;
+            const bz = cz + dz;
+            if (by < minY || by > maxY) continue;
+            const b = this.getBlock(bx, by, bz);
+            if (b === AIR) continue;
+            if (b === TNT && !(dx === 0 && dy === 0 && dz === 0)) {
+              this.igniteTNT(bx, by, bz, 0.35);
+              continue;
+            }
+            this.setBlock(bx, by, bz, AIR, true);
           }
-          this.setBlock(bx, by, bz, AIR, true);
         }
       }
+    } finally {
+      this._updatingRedstone = prevUpdating;
     }
+    this.updateRedstoneNetwork(cx, cy, cz);
     if (this.onExplosion) this.onExplosion(cx, cy, cz, radius);
   }
 
@@ -1589,6 +1597,11 @@ export class World {
     if (dt > 0 && this.primedTnt.size > 0) {
       for (const [key, tnt] of this.primedTnt) {
         tnt.fuse -= dt;
+        tnt.sparkAccum = (tnt.sparkAccum || 0) + dt;
+        if (tnt.sparkAccum >= 0.12) {
+          tnt.sparkAccum = 0;
+          if (this.onTntFuseTick) this.onTntFuseTick(tnt.x, tnt.y, tnt.z);
+        }
         if (tnt.fuse <= 0) {
           this.primedTnt.delete(key);
           if (!this.streamingMode) {

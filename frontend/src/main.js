@@ -240,8 +240,17 @@ world.onTntIgnite = (x, y, z) => {
   if (gameClient.connected) gameClient.sendTntIgnite(x, y, z);
 };
 
+world.onTntFuseTick = (tx, ty, tz) => {
+  interaction.particles.spawn(tx + 0.5, ty + 1.05, tz + 0.5, 0xffaa33, 3, 0.2, 0.55, 0.45);
+  interaction.particles.spawn(tx + 0.5, ty + 1.1, tz + 0.5, 0x333333, 2, 0.15, 0.4, 0.5);
+};
+
 world.onExplosion = (ex, ey, ez, radius) => {
-  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xff7722, 26, 0.9, 1.4, 0.8);
+  resources.playExplosionSound(0.85);
+  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xfff0aa, 18, 0.7, 1.3, 0.55);
+  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xff7722, 26, 0.9, 1.6, 0.75);
+  interaction.particles.spawn(ex + 0.5, ey + 0.6, ez + 0.5, 0x2b2b2b, 22, 1.0, 1.2, 0.95);
+  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0x7a7a80, 16, 1.1, 1.5, 0.85);
   const dx = player.position.x - (ex + 0.5);
   const dy = player.position.y - (ey + 0.5);
   const dz = player.position.z - (ez + 0.5);

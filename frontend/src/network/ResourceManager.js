@@ -257,6 +257,50 @@ export class ResourceManager {
     }
   }
 
+  playExplosionSound(volume = 0.85) {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const gainLevel = Math.max(0, Math.min(1, volume * this.masterVolume * this.sfxVolume));
+    if (gainLevel <= 0.001) return;
+
+    const now = ctx.currentTime;
+    // Sub-bass boom
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(26, now + 0.55);
+    oscGain.gain.setValueAtTime(gainLevel * 0.9, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.62);
+
+    // Filtered noise blast
+    const sampleRate = ctx.sampleRate;
+    const length = Math.floor(sampleRate * 0.7);
+    const buf = ctx.createBuffer(1, length, sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sampleRate * 0.18));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(950, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + 0.65);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(gainLevel, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.72);
+  }
+
   async play(id, volume = 0.5) {
     const decoded = await this.getDecodedBuffer(id);
     if (!decoded || !this.audioCtx) return;

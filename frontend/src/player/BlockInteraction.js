@@ -39,6 +39,7 @@ import {
   BLOCK_DEFS
 } from '../world/World.js';
 import { createCrackTexture } from '../world/Textures.js';
+import { supportedStructures } from '../world/SupportedStructure.js';
 import {
   TOOL_PICKAXE,
   TOOL_HOE,
@@ -797,6 +798,7 @@ export class BlockInteraction {
         }
       }
       this.world.setBlock(t.x, t.y, t.z, AIR);
+    supportedStructures.checkSupportAbove(this.world, t.x, t.y, t.z, this);
       this.world.craftingTableLinks?.delete(key);
       if (partnerKey) {
         const [px, py, pz] = partnerKey.split(',').map(Number);
@@ -824,6 +826,7 @@ export class BlockInteraction {
         }
       } else {
         this.world.setBlock(t.x, t.y, t.z, AIR);
+    supportedStructures.checkSupportAbove(this.world, t.x, t.y, t.z, this);
       }
       this.hud.addItem(ITEM_BED, 1);
       this.particles.spawn(t.x, t.y + 0.5, t.z, def.color, 16);
@@ -832,6 +835,7 @@ export class BlockInteraction {
     }
 
     this.world.setBlock(t.x, t.y, t.z, AIR);
+    supportedStructures.checkSupportAbove(this.world, t.x, t.y, t.z, this);
 
     // Pop any torches attached to this block back into inventory
     if (this.torchManager) {
@@ -982,6 +986,10 @@ export class BlockInteraction {
         if (this.torchManager && this.torchManager.hasTorchAt(cx, cy, cz)) return;
         if (this.playerOverlapsCell(cx, cy, cz)) return;
       }
+      if (!supportedStructures.hasAnySupportBelow(this.world, cells)) {
+        this.hud.showToast('Need at least 1 solid block below!', 1.8);
+        return;
+      }
       const k1 = `${cells[0][0]},${cells[0][1]},${cells[0][2]}`;
       const k2 = `${cells[1][0]},${cells[1][1]},${cells[1][2]}`;
       this.world.craftingTableLinks?.set(k1, k2);
@@ -1025,6 +1033,10 @@ export class BlockInteraction {
           sumX += cx;
           sumZ += cz;
         }
+      }
+      if (!supportedStructures.hasAnySupportBelow(this.world, cells)) {
+        this.hud.showToast('Need at least 1 solid block below!', 1.8);
+        return;
       }
       const bedRecord = {
         id: `${px},${py},${pz}`,
