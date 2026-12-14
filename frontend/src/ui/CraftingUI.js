@@ -236,10 +236,11 @@ export class CraftingUI {
   maxCraftCount(recipe) {
     let maxCount = Infinity;
     for (const ing of recipe.ingredients) {
+      if (this.hud.isInfiniteItem(ing.item)) continue;
       const have = this.hud.getItemCount(ing.item);
       maxCount = Math.min(maxCount, Math.floor(have / ing.count));
     }
-    return Number.isFinite(maxCount) ? maxCount : 0;
+    return Number.isFinite(maxCount) ? maxCount : 99;
   }
 
   craft(recipe, times = 1) {
@@ -281,7 +282,7 @@ export class CraftingUI {
 
   refresh() {
     for (const s of this.summaryChips) {
-      s.num.textContent = String(this.hud.getItemCount(s.item));
+      s.num.textContent = this.hud.isInfiniteItem(s.item) ? '∞' : String(this.hud.getItemCount(s.item));
     }
 
     if (this.tabsEl) {
@@ -323,10 +324,11 @@ export class CraftingUI {
       }
       r.row.classList.toggle('craftable', ok);
       for (const { ing, chip, txt } of r.ingSpans) {
+        const isInf = this.hud.isInfiniteItem(ing.item);
         const have = this.hud.getItemCount(ing.item);
-        const enough = have >= ing.count;
+        const enough = isInf || have >= ing.count;
         chip.classList.toggle('missing', !enough);
-        txt.textContent = `${getItemName(ing.item, BLOCK_DEFS)} (${have}/${ing.count})`;
+        txt.textContent = `${getItemName(ing.item, BLOCK_DEFS)} (${isInf ? '∞' : have}/${ing.count})`;
       }
     }
   }

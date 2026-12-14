@@ -41,8 +41,11 @@ describe('MapRoom real-time torch and drop sync', () => {
     const p1 = createMockWs();
     const p2 = createMockWs();
 
-    room.addClient(p1.ws, 'p1', 'Alice', null);
-    room.addClient(p2.ws, 'p2', 'Bob', null);
+    room.addClient(p1.ws, 'p1', 'Alice', null, 'owner');
+    room.addClient(p2.ws, 'p2', 'Bob', null, 'general');
+
+    expect(p1.sent[0]).toMatchObject({ type: 'welcome', playerRole: 'owner', infiniteResources: true });
+    expect(p2.sent[0]).toMatchObject({ type: 'welcome', playerRole: 'general', infiniteResources: false });
 
     const broadcast = () => (room as unknown as { broadcastTick: () => void }).broadcastTick();
 
@@ -96,8 +99,11 @@ describe('MapRoom real-time torch and drop sync', () => {
     const p1 = createMockWs();
     const p2 = createMockWs();
 
-    room.addClient(p1.ws, 'p1', 'Alice', null);
-    room.addClient(p2.ws, 'p2', 'Bob', null);
+    room.addClient(p1.ws, 'p1', 'Alice', null, 'owner');
+    room.addClient(p2.ws, 'p2', 'Bob', null, 'general');
+
+    expect(p1.sent[0]).toMatchObject({ type: 'welcome', playerRole: 'owner', infiniteResources: true });
+    expect(p2.sent[0]).toMatchObject({ type: 'welcome', playerRole: 'general', infiniteResources: false });
 
     const broadcast = () => (room as unknown as { broadcastTick: () => void }).broadcastTick();
 
@@ -137,8 +143,11 @@ describe('MapRoom real-time torch and drop sync', () => {
     const p1 = createMockWs();
     const p2 = createMockWs();
 
-    room.addClient(p1.ws, 'p1', 'Alice', null);
-    room.addClient(p2.ws, 'p2', 'Bob', null);
+    room.addClient(p1.ws, 'p1', 'Alice', null, 'owner');
+    room.addClient(p2.ws, 'p2', 'Bob', null, 'general');
+
+    expect(p1.sent[0]).toMatchObject({ type: 'welcome', playerRole: 'owner', infiniteResources: true });
+    expect(p2.sent[0]).toMatchObject({ type: 'welcome', playerRole: 'general', infiniteResources: false });
 
     const broadcast = () => (room as unknown as { broadcastTick: () => void }).broadcastTick();
 

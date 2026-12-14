@@ -608,7 +608,7 @@ export class GameClient {
       if (typeof msg.tickRateHz === 'number' && msg.tickRateHz > 0) {
         this.sendInterval = 1 / msg.tickRateHz;
       }
-      const ownerFlag = this.isOwner();
+      const ownerFlag = typeof msg.infiniteResources === 'boolean' ? msg.infiniteResources : this.isOwner();
       if (this.hud && typeof this.hud.setServerOwner === 'function') {
         this.hud.setServerOwner(ownerFlag);
       }

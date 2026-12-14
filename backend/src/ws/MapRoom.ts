@@ -523,6 +523,8 @@ export class MapRoom {
     this.sendJson(ws, {
       type: 'welcome',
       playerId,
+      playerRole: role,
+      infiniteResources: role === 'owner',
       mapId: this.mapId,
       seed: this.seed,
       tickRateHz: this.tickRateHz,
@@ -643,17 +645,43 @@ export class MapRoom {
         this.dirty = true;
         if (ent.hp <= 0) {
           this.entities.delete(entityId);
-          const dropId = `drop-${uuidv4().slice(0, 8)}`;
-          this.drops.set(dropId, {
-            id: dropId,
-            type: ent.kind === 'sheep' ? 103 : 103,
-            count: 1,
-            x: ent.x,
-            y: ent.y + 0.5,
-            z: ent.z,
-            playerId,
-            updatedAt: Date.now(),
-          });
+          const now = Date.now();
+          if (ent.kind === 'sheep') {
+            const woolDropId = `drop-${uuidv4().slice(0, 8)}`;
+            this.drops.set(woolDropId, {
+              id: woolDropId,
+              type: 15, // WOOL
+              count: 1 + (Math.random() < 0.5 ? 1 : 0),
+              x: ent.x,
+              y: ent.y + 0.5,
+              z: ent.z,
+              playerId,
+              updatedAt: now,
+            });
+            const meatDropId = `drop-${uuidv4().slice(0, 8)}`;
+            this.drops.set(meatDropId, {
+              id: meatDropId,
+              type: 'raw_meat',
+              count: 1 + (Math.random() < 0.45 ? 1 : 0),
+              x: ent.x + 0.15,
+              y: ent.y + 0.55,
+              z: ent.z,
+              playerId,
+              updatedAt: now,
+            });
+          } else {
+            const dropId = `drop-${uuidv4().slice(0, 8)}`;
+            this.drops.set(dropId, {
+              id: dropId,
+              type: Math.random() < 0.6 ? 4 : 2, // COBBLESTONE or DIRT
+              count: 1,
+              x: ent.x,
+              y: ent.y + 0.5,
+              z: ent.z,
+              playerId,
+              updatedAt: now,
+            });
+          }
         }
       }
     } else if (msg.type === 'block_change') {

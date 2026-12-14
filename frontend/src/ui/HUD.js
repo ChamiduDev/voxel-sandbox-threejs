@@ -176,7 +176,7 @@ export class HUD {
         ui.countEl.textContent = '';
         ui.el.style.opacity = '0.55';
       } else if (this.isInfiniteItem(item)) {
-        ui.countEl.textContent = item === ITEM_DOOR ? '∞' : '';
+        ui.countEl.textContent = isTool(item) ? '' : '∞';
         ui.el.style.opacity = '1';
       } else {
         const n = this.inventory.get(item) || 0;
@@ -277,7 +277,7 @@ export class HUD {
   /*  Inventory operations                                              */
   /* ------------------------------------------------------------------ */
   isInfiniteItem(type) {
-    return INFINITE_STARTER_TOOLS.has(type) || (this.isServerOwner && type === ITEM_DOOR);
+    return INFINITE_STARTER_TOOLS.has(type) || this.isServerOwner;
   }
 
   setServerOwner(enabled) {
@@ -296,7 +296,8 @@ export class HUD {
   }
 
   addItem(type, amount) {
-    if (this.isInfiniteItem(type)) return;
+    if (INFINITE_STARTER_TOOLS.has(type)) return;
+    if (this.isServerOwner && amount <= 0) return;
 
     const cur = this.inventory.get(type) || 0;
     const next = Math.max(0, Math.min(999, cur + amount));
@@ -323,7 +324,7 @@ export class HUD {
   }
 
   getItemCount(type) {
-    if (this.isInfiniteItem(type)) return 1;
+    if (this.isInfiniteItem(type)) return this.isServerOwner ? 999 : 1;
     return this.inventory.get(type) || 0;
   }
 
