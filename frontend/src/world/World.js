@@ -1070,7 +1070,7 @@ export class World {
     const WF_CELL = 16;
     for (let cz = 0; cz < WORLD_SIZE; cz += WF_CELL) {
       for (let cx = 0; cx < WORLD_SIZE; cx += WF_CELL) {
-        if (hash2(cx, cz, 8102 + s) >= 0.65) continue;
+        if (hash2(cx, cz, 8102 + s) >= 0.20) continue;
         const px = cx + 4 + Math.floor(hash2(cx, cz, 8101 + s) * 8);
         const pz = cz + 4 + Math.floor(hash2(cx, cz, 8104 + s) * 8);
         if (px < 3 || pz < 3 || px >= WORLD_SIZE - 3 || pz >= WORLD_SIZE - 3) continue;
@@ -1088,7 +1088,9 @@ export class World {
             if (wx < 1 || wz < 1 || wx >= WORLD_SIZE - 1 || wz >= WORLD_SIZE - 1) continue;
             const floorY = dx * dx + dz * dz <= (pondR * 0.5) * (pondR * 0.5) ? pondY - 2 : pondY - 1;
             for (let y = floorY + 1; y <= WORLD_HEIGHT - 1; y++) {
-              this.setRaw(wx, y, wz, y <= pondY ? WATER : AIR);
+              const isFeed = wx === px && wz === pz && y === pondY;
+              this.setRaw(wx, y, wz, isFeed ? WATER_SOURCE : AIR);
+              if (isFeed) this.waterSimulator.enqueueFlow(wx, y, wz, 0);
             }
           }
         }
@@ -1114,13 +1116,13 @@ export class World {
         if (hasFall) {
           let sx = px, sz = pz;
           while (sx !== fallX || sz !== fallZ) {
-            this.setRaw(sx, pondY, sz, WATER);
+            if (sx !== px || sz !== pz) this.setRaw(sx, pondY, sz, AIR);
             for (let y = pondY + 1; y < WORLD_HEIGHT; y++) this.setRaw(sx, y, sz, AIR);
             sx += dirX;
             sz += dirZ;
           }
           for (let y = fallDropH; y <= pondY; y++) {
-            this.setRaw(fallX, y, fallZ, WATER);
+            this.setRaw(fallX, y, fallZ, AIR);
           }
           const poolY = Math.max(WATER_LEVEL, fallDropH);
           for (let dz = -2; dz <= 2; dz++) {

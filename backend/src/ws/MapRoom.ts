@@ -4,9 +4,11 @@ import { Quadtree } from '../../../engine/src/spatial/Quadtree.js';
 import {
   AIR,
   WATER,
+  WATER_SOURCE,
   OBSIDIAN,
   TNT,
   PROGRAMMABLE_BLOCK,
+  getSeededWaterSourcesInChunk,
   getSurfaceHeight,
 } from '../../../engine/src/world/TerrainGenerator.js';
 import { WaterAdapter, WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
@@ -68,6 +70,7 @@ export class MapRoom {
   private pendingLampColorChanges: Array<{ x: number; y: number; z: number; colorIdx: number }> = [];
   private pendingProgrammableChanges: Array<ProgrammableGateConfig & { removed?: boolean }> = [];
   private waterSimulator = new WaterSimulator();
+  private activatedWaterSourceChunks = new Set<string>();
   private primedTnt = new Map<string, { x: number; y: number; z: number; explodeAtMs: number; playerId: string }>();
   private programmableBlocks = new Map<string, ProgrammableGateConfig>();
   private wireAxes = new Map<string, string>();
@@ -192,6 +195,8 @@ export class MapRoom {
     this.pendingWireAxisChanges.length = 0;
     this.pendingLampColorChanges.length = 0;
     this.pendingProgrammableChanges.length = 0;
+    this.waterSimulator.clear();
+    this.activatedWaterSourceChunks.clear();
     if (Array.isArray(doc.beds)) {
       for (const bed of doc.beds) {
         if (bed && typeof bed.id === 'string' && Array.isArray(bed.cells)) {
@@ -258,6 +263,23 @@ export class MapRoom {
   }
 
   getWorldDeltas(cx: number, cy: number, cz: number, radius: number, yRadius: number) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dy = -yRadius; dy <= yRadius; dy++) {
+          const tx = cx + dx;
+          const ty = cy + dy;
+          const tz = cz + dz;
+          const key = `${tx},${ty},${tz}`;
+          if (this.activatedWaterSourceChunks.has(key)) continue;
+          this.activatedWaterSourceChunks.add(key);
+          for (const [sx, sy, sz] of getSeededWaterSourcesInChunk(this.seed, tx, ty, tz)) {
+            if (this.getBlockAt(sx, sy, sz) === WATER_SOURCE) {
+              this.waterSimulator.enqueueFlow(sx, sy, sz, 0);
+            }
+          }
+        }
+      }
+    }
     return this.blockStore.getDeltasInWindow(cx, cy, cz, radius, yRadius);
   }
 
@@ -351,6 +373,8 @@ export class MapRoom {
     this.pendingWireAxisChanges.length = 0;
     this.pendingLampColorChanges.length = 0;
     this.pendingProgrammableChanges.length = 0;
+    this.waterSimulator.clear();
+    this.activatedWaterSourceChunks.clear();
 
     // Clear saved player positions/inventories in MongoDB
     await playersCol().updateMany({}, { $unset: { savedState: '' }, $set: { updatedAt: new Date() } });

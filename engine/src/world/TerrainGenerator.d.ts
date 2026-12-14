@@ -59,5 +59,11 @@ export type BiomeType = 'plains' | 'forest' | 'mountains' | 'canyon' | 'desert' 
 export function getBiomeAt(seed: number, x: number, z: number): BiomeType;
 export function getTerrainHeight(seed: number, x: number, z: number): number;
 export function getSurfaceHeight(seed: number, x: number, z: number): number;
+export function getSeededWaterSourcesInChunk(
+  seed: number,
+  cx: number,
+  cy: number,
+  cz: number
+): Array<[number, number, number]>;
 export function cubicChunkIndex(lx: number, ly: number, lz: number): number;
 export function generateCubicChunk(seed: number, cx: number, cy: number, cz: number): Uint8Array;

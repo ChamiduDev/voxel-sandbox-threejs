@@ -218,6 +218,42 @@ function isTreeRootAt(seed, x, z) {
   return hash2(x, z, 1234 + seed) < chance;
 }
 
+export function getSeededWaterSourcesInChunk(seed, cx, cy, cz) {
+  const s = seed | 0;
+  const baseX = cx * CHUNK_SIZE;
+  const baseY = cy * CHUNK_SIZE;
+  const baseZ = cz * CHUNK_SIZE;
+  const maxX = baseX + CHUNK_SIZE - 1;
+  const maxY = baseY + CHUNK_SIZE - 1;
+  const maxZ = baseZ + CHUNK_SIZE - 1;
+
+  const CELL = 24;
+  const minCellX = Math.floor(baseX / CELL);
+  const maxCellX = Math.floor(maxX / CELL);
+  const minCellZ = Math.floor(baseZ / CELL);
+  const maxCellZ = Math.floor(maxZ / CELL);
+
+  const out = [];
+  for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+    for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+      if (hash2(cellX, cellZ, 8102 + s) >= 0.14) continue;
+      const px = cellX * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8101 + s) * 12);
+      const pz = cellZ * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8104 + s) * 12);
+      if (px < baseX || px > maxX || pz < baseZ || pz > maxZ) continue;
+      if (Math.abs(px - SPAWN_X) <= 8 && Math.abs(pz - SPAWN_Z) <= 8) continue;
+      if (getBiomeAt(s, px, pz) === 'desert') continue;
+
+      const hCenter = getTerrainHeight(s, px, pz);
+      if (hCenter < WATER_LEVEL + 2) continue;
+      const pondY = hCenter - 1;
+      if (pondY >= baseY && pondY <= maxY) {
+        out.push([px, pondY, pz]);
+      }
+    }
+  }
+  return out;
+}
+
 function getPondWaterfallColumn(seed, wx, wz) {
   const CELL = 24;
   const cellX = Math.floor(wx / CELL);
