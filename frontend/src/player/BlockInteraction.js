@@ -557,12 +557,9 @@ export class BlockInteraction {
     if (!this.target) return false;
     const t = this.target;
     if (t.type === TNT) {
-      if (this.world.igniteTNT(t.x, t.y, t.z, 2.5)) {
-        this.particles.spawn(t.x, t.y + 1.0, t.z, 0xff8822, 10, 0.35, 0.45, 0.5);
-        this.hud.showToast('TNT ignited! (2.5s)', 1.5);
-        if (this.gameClient && typeof this.gameClient.sendTntIgnite === 'function') {
-          this.gameClient.sendTntIgnite(t.x, t.y, t.z);
-        }
+      if (this.world.igniteTNT(t.x, t.y, t.z, 2.0)) {
+        this.particles.spawn(t.x + 0.5, t.y + 1.0, t.z + 0.5, 0xff8822, 10, 0.35, 0.45, 0.5);
+        this.hud.showToast('TNT ignited! (2.0s)', 1.5);
       }
       return true;
     }
@@ -616,7 +613,7 @@ export class BlockInteraction {
 
   getInteractionPrompt(nearestNpc = null) {
     if (this.target && this.target.type === TNT) {
-      return { badge: 'TNT', badgeClass: 'locked', lines: ['[E] Ignite TNT (2.5s fuse)'] };
+      return { badge: 'TNT', badgeClass: 'locked', lines: ['[E] Ignite TNT (2.0s fuse)'] };
     }
     if (this.target && (this.target.type === LEVER_OFF || this.target.type === LEVER_ON)) {
       return {

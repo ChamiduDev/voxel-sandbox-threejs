@@ -257,48 +257,78 @@ export class ResourceManager {
     }
   }
 
-  playExplosionSound(volume = 0.85) {
+  playTntFuseSound(volume = 0.5) {
     const ctx = this.ensureAudioContext();
     if (!ctx) return;
     const gainLevel = Math.max(0, Math.min(1, volume * this.masterVolume * this.sfxVolume));
     if (gainLevel <= 0.001) return;
 
     const now = ctx.currentTime;
-    // Sub-bass boom
+    const duration = 0.7;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      output[i] = Math.random() * 2 - 1;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2200, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gainLevel * 0.35, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    noise.connect(hp);
+    hp.connect(g);
+    g.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + duration);
+  }
+
+  playExplosionSound(volume = 0.95) {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const gainLevel = Math.max(0, Math.min(1, volume * this.masterVolume * this.sfxVolume));
+    if (gainLevel <= 0.001) return;
+
+    const now = ctx.currentTime;
+    const duration = 1.5;
+
+    // 1. Sub-bass thump (150 Hz -> 20 Hz)
     const osc = ctx.createOscillator();
     const oscGain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(115, now);
-    osc.frequency.exponentialRampToValueAtTime(26, now + 0.55);
-    oscGain.gain.setValueAtTime(gainLevel * 0.9, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, now);
+    osc.frequency.exponentialRampToValueAtTime(20, now + 0.4);
+    oscGain.gain.setValueAtTime(gainLevel, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
     osc.connect(oscGain);
     oscGain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.62);
+    osc.stop(now + 0.52);
 
-    // Filtered noise blast
-    const sampleRate = ctx.sampleRate;
-    const length = Math.floor(sampleRate * 0.7);
-    const buf = ctx.createBuffer(1, length, sampleRate);
+    // 2. Crunchy lowpass white-noise blast (800 Hz -> 80 Hz over 1.5s)
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buf = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const ch = buf.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sampleRate * 0.18));
+    for (let i = 0; i < bufferSize; i++) {
+      ch[i] = Math.random() * 2 - 1;
     }
     const noise = ctx.createBufferSource();
     noise.buffer = buf;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(950, now);
-    filter.frequency.exponentialRampToValueAtTime(140, now + 0.65);
+    filter.frequency.setValueAtTime(800, now);
+    filter.frequency.exponentialRampToValueAtTime(80, now + 0.6);
     const noiseGain = ctx.createGain();
     noiseGain.gain.setValueAtTime(gainLevel, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     noise.connect(filter);
     filter.connect(noiseGain);
     noiseGain.connect(ctx.destination);
     noise.start(now);
-    noise.stop(now + 0.72);
+    noise.stop(now + duration);
   }
 
   async play(id, volume = 0.5) {

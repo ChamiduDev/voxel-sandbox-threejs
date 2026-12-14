@@ -237,6 +237,7 @@ const programmableUI = new ProgrammableBlockUI({
 interaction.onOpenProgrammable = (x, y, z) => programmableUI.open(x, y, z);
 
 world.onTntIgnite = (x, y, z) => {
+  resources.playTntFuseSound(0.6);
   if (gameClient.connected) gameClient.sendTntIgnite(x, y, z);
 };
 
@@ -246,11 +247,11 @@ world.onTntFuseTick = (tx, ty, tz) => {
 };
 
 world.onExplosion = (ex, ey, ez, radius) => {
-  resources.playExplosionSound(0.85);
-  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xfff0aa, 18, 0.7, 1.3, 0.55);
-  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xff7722, 26, 0.9, 1.6, 0.75);
-  interaction.particles.spawn(ex + 0.5, ey + 0.6, ez + 0.5, 0x2b2b2b, 22, 1.0, 1.2, 0.95);
-  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0x7a7a80, 16, 1.1, 1.5, 0.85);
+  resources.playExplosionSound(0.95);
+  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xfff4b8, 22, 0.9, 1.5, 0.6);
+  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0xff6611, 32, 1.2, 1.9, 0.85);
+  interaction.particles.spawn(ex + 0.5, ey + 0.7, ez + 0.5, 0x262626, 26, 1.3, 1.4, 1.1);
+  interaction.particles.spawn(ex + 0.5, ey + 0.5, ez + 0.5, 0x828288, 18, 1.4, 1.8, 0.95);
   const dx = player.position.x - (ex + 0.5);
   const dy = player.position.y - (ey + 0.5);
   const dz = player.position.z - (ez + 0.5);

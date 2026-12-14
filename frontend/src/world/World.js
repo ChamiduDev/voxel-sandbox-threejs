@@ -284,6 +284,7 @@ export class World {
     this.waterFlowSeen = new Set();
     this.waterTickAccum = 0;
     this.primedTnt = new Map();
+    this.recentExplosions = new Map();
     this.programmableConfigs = new Map();
     this.blockColors = new Map();
     this.lampGlowMeshes = new Map();
@@ -673,13 +674,22 @@ export class World {
     }
   }
 
-  igniteTNT(x, y, z, fuse = 2.5) {
+  igniteTNT(x, y, z, fuse = 2.0) {
     const key = `${x},${y},${z}`;
     if (this.primedTnt.has(key)) return false;
     if (this.getBlock(x, y, z) !== TNT) return false;
     this.primedTnt.set(key, { x, y, z, fuse, sparkAccum: 0 });
     if (this.onTntIgnite) this.onTntIgnite(x, y, z);
     return true;
+  }
+
+  triggerExplosionEffects(cx, cy, cz, radius = 3.5) {
+    const key = `${cx},${cy},${cz}`;
+    const now = performance.now();
+    const last = this.recentExplosions.get(key) || 0;
+    if (now - last < 1500) return;
+    this.recentExplosions.set(key, now);
+    if (this.onExplosion) this.onExplosion(cx, cy, cz, radius);
   }
 
   explodeAt(cx, cy, cz, radius = 3.5) {
@@ -712,7 +722,7 @@ export class World {
       this._updatingRedstone = prevUpdating;
     }
     this.updateRedstoneNetwork(cx, cy, cz);
-    if (this.onExplosion) this.onExplosion(cx, cy, cz, radius);
+    this.triggerExplosionEffects(cx, cy, cz, radius);
   }
 
   updateRedstoneNetwork(startX, startY, startZ) {
@@ -793,7 +803,7 @@ export class World {
         else if (b === REDSTONE_WIRE_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_WIRE, true);
         else if (b === REDSTONE_LAMP_OFF && powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_ON, true);
         else if (b === REDSTONE_LAMP_ON && !powered) this.setBlock(bx, by, bz, REDSTONE_LAMP_OFF, true);
-        else if (b === TNT && powered) this.igniteTNT(bx, by, bz, 2.5);
+        else if (b === TNT && powered) this.igniteTNT(bx, by, bz, 2.0);
         else if (b === PROGRAMMABLE_BLOCK) {
           const cfg = this.programmableConfigs.get(key);
           if (cfg && cfg.mode === 'gate') {
@@ -1606,6 +1616,8 @@ export class World {
           this.primedTnt.delete(key);
           if (!this.streamingMode) {
             this.explodeAt(tnt.x, tnt.y, tnt.z, 3.5);
+          } else {
+            this.triggerExplosionEffects(tnt.x, tnt.y, tnt.z, 3.5);
           }
         }
       }

@@ -64,7 +64,7 @@ export class MapRoom {
   private pendingExplosions: Array<{ x: number; y: number; z: number; radius: number }> = [];
   private waterFlowQueue: Array<{ x: number; y: number; z: number; depth: number }> = [];
   private waterFlowSeen = new Set<string>();
-  private primedTnt = new Map<string, { x: number; y: number; z: number; fuse: number; playerId: string }>();
+  private primedTnt = new Map<string, { x: number; y: number; z: number; explodeAtMs: number; playerId: string }>();
   private programmableBlocks = new Map<string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean }>();
 
   private seed = 1337;
@@ -955,7 +955,7 @@ export class MapRoom {
       if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z)) {
         const key = `${x},${y},${z}`;
         if (!this.primedTnt.has(key) && this.getBlockAt(x, y, z) === TNT) {
-          this.primedTnt.set(key, { x, y, z, fuse: 2.5, playerId });
+          this.primedTnt.set(key, { x, y, z, explodeAtMs: Date.now() + 2000, playerId });
         }
       }
     } else if (msg.type === 'programmable_update') {
@@ -1059,13 +1059,13 @@ export class MapRoom {
           if (b === TNT && !(dx === 0 && dy === 0 && dz === 0)) {
             const k = `${bx},${by},${bz}`;
             if (!this.primedTnt.has(k)) {
-              this.primedTnt.set(k, { x: bx, y: by, z: bz, fuse: 0.35, playerId });
+              this.primedTnt.set(k, { x: bx, y: by, z: bz, explodeAtMs: now + 350, playerId });
             }
             continue;
           }
           this.blockStore.set(bx, by, bz, AIR);
           this.dirty = true;
-          this.pendingBlockChanges.push({ x: bx, y: by, z: bz, type: AIR, playerId, timestamp: now });
+          this.pendingBlockChanges.push({ x: bx, y: by, z: bz, type: AIR, playerId: 'system', timestamp: now });
         }
       }
     }
@@ -1120,8 +1120,7 @@ export class MapRoom {
     }
     if (this.primedTnt.size > 0) {
       for (const [key, tnt] of this.primedTnt.entries()) {
-        tnt.fuse -= dt;
-        if (tnt.fuse <= 0) {
+        if (nowMs >= tnt.explodeAtMs) {
           this.primedTnt.delete(key);
           this.explodeAt(tnt.x, tnt.y, tnt.z, 3.5, tnt.playerId);
         }

@@ -786,9 +786,9 @@ export class GameClient {
         }
       }
 
-      if (Array.isArray(msg.explosions) && msg.explosions.length > 0 && this.world?.onExplosion) {
+      if (Array.isArray(msg.explosions) && msg.explosions.length > 0 && this.world?.triggerExplosionEffects) {
         for (const ex of msg.explosions) {
-          this.world.onExplosion(ex.x, ex.y, ex.z, ex.radius || 3.5);
+          this.world.triggerExplosionEffects(ex.x, ex.y, ex.z, ex.radius || 3.5);
         }
       }
 
