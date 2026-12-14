@@ -144,4 +144,58 @@ describe('TerrainQuery & EntitySimulator', () => {
     expect(res.playerDamages[0].amount).toBeGreaterThan(0);
     expect(res.playerDamages[0].attackerKind).toBe('monster');
   });
+
+  it('spawns colorful fish in contained non-flowing pools at any elevation and never lets them escape', () => {
+    const overrides = new Map<string, number>();
+    // Clear 4080..4120 at y=24..32
+    for (let x = 4080; x <= 4120; x++) {
+      for (let z = 4080; z <= 4120; z++) {
+        overrides.set(`${x},24,${z}`, GRASS);
+        for (let y = 25; y <= 32; y++) overrides.set(`${x},${y},${z}`, AIR);
+      }
+    }
+
+    // 1. Contained pool at y=25 (interior x=4091..4095, z=4091..4095)
+    for (let x = 4090; x <= 4096; x++) {
+      for (let z = 4090; z <= 4096; z++) {
+        if (x === 4090 || x === 4096 || z === 4090 || z === 4096) {
+          overrides.set(`${x},25,${z}`, COBBLESTONE);
+        } else {
+          overrides.set(`${x},25,${z}`, WATER);
+        }
+      }
+    }
+
+    // 2. Flowing open stream at y=25 (no walls, open AIR edges at x=4110..4114)
+    for (let x = 4110; x <= 4114; x++) {
+      overrides.set(`${x},25,4100`, WATER);
+    }
+
+    const terrain = new TerrainQuery(7, overrides);
+    const sim = new EntitySimulator(terrain);
+    const entities = new Map();
+    const player = makePlayer(4100, 26, 4100);
+
+    sim.ensureWildlifeNear(entities, player.x, player.y, player.z, false, [player]);
+
+    const fishes = Array.from(entities.values()).filter((e) => e.kind === 'fish');
+    expect(fishes.length).toBeGreaterThan(0);
+    for (const f of fishes) {
+      expect(f.variant).toBeDefined();
+      // Must only spawn in the contained pool (4091..4095, y=25), NOT in the open stream
+      expect(f.x).toBeGreaterThanOrEqual(4091);
+      expect(f.x).toBeLessThanOrEqual(4096);
+      expect(f.z).toBeGreaterThanOrEqual(4091);
+      expect(f.z).toBeLessThanOrEqual(4096);
+    }
+
+    // Simulate 10 seconds of swimming — every fish must remain strictly inside water
+    for (let i = 0; i < 200; i++) {
+      sim.simulate(entities, [player], 0.05, false, 'clear');
+      for (const f of fishes) {
+        expect(terrain.isWater(Math.floor(f.x), Math.floor(f.y), Math.floor(f.z))).toBe(true);
+        expect(f.y).toBeLessThan(25.7);
+      }
+    }
+  });
 });

@@ -66,7 +66,13 @@ registerEntityType({
 registerEntityType({
   kind: 'fish',
   physics: { width: 0.45, height: 0.35, maxHp: 4, walkSpeed: 1.7, runSpeed: 2.5, locomotion: 'swim', avoidWater: false },
-  ai: { behavior: 'swim_school', spawnCap: 4, dayOnly: false, nightOnly: false },
+  ai: {
+    behavior: 'swim_school',
+    spawnCap: 16,
+    variants: ['clownfish', 'tang', 'koi', 'angelfish', 'neon', 'coral'],
+    dayOnly: false,
+    nightOnly: false,
+  },
   replication: { modelKey: 'fish', drops: [{ itemType: 103, count: 1 }] },
 });
 

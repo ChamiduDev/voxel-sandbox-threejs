@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import {
+  AIR,
   WORLD_SIZE,
+  WORLD_HEIGHT,
   WATER_LEVEL,
   GRASS,
   WATER,
+  WATER_SOURCE,
   WOOL,
   COBBLESTONE,
   DIRT
@@ -1262,24 +1265,126 @@ export class MobManager {
     return false;
   }
 
-  spawnLocalEcosystemMob(kind, minPlayerDist = 8) {
-    if (kind === 'fish') {
-      const px = this.player.position.x;
-      const pz = this.player.position.z;
-      for (let i = 0; i < 20; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const dist = minPlayerDist + Math.random() * 24;
-        const bx = Math.floor(px + Math.cos(ang) * dist);
-        const bz = Math.floor(pz + Math.sin(ang) * dist);
-        if (this.world.getBlock(bx, WATER_LEVEL, bz) === WATER) {
-          const m = this.createMobForKind('fish', bx + 0.5, WATER_LEVEL - 0.5, bz + 0.5);
-          m.localStateTimer = 1 + Math.random() * 3;
-          m.targetYaw = Math.random() * Math.PI * 2;
-          this.mobs.push(m);
-          this.group.add(m.root);
-          return m;
+  _isWaterAt(x, y, z) {
+    const b = this.world.getBlock(x, y, z);
+    return b === WATER || b === WATER_SOURCE;
+  }
+
+  _canFishSwimAt(x, y, z) {
+    const by = Math.floor(y);
+    const margin = 0.24;
+    return (
+      this._isWaterAt(Math.floor(x), by, Math.floor(z)) &&
+      this._isWaterAt(Math.floor(x + margin), by, Math.floor(z)) &&
+      this._isWaterAt(Math.floor(x - margin), by, Math.floor(z)) &&
+      this._isWaterAt(Math.floor(x), by, Math.floor(z + margin)) &&
+      this._isWaterAt(Math.floor(x), by, Math.floor(z - margin))
+    );
+  }
+
+  _findContainedPool(bx, by, bz) {
+    if (!this._isWaterAt(bx, by, bz)) return null;
+    if (this.world.getBlock(bx, by + 1, bz) !== AIR) return null;
+
+    const MAX_SCAN = 256;
+    const isNatural = by <= WATER_LEVEL;
+    const visited = new Set([`${bx},${bz}`]);
+    const queue = [[bx, bz]];
+    const cells = [];
+    let head = 0;
+
+    while (head < queue.length) {
+      if (visited.size > MAX_SCAN) {
+        return isNatural ? cells : null;
+      }
+      const [cx, cz] = queue[head++];
+      if (this.world.getBlock(cx, by - 1, cz) === AIR) return null;
+      if (this.world.getBlock(cx, by + 1, cz) !== AIR) continue;
+      cells.push([cx, by, cz]);
+
+      for (const [nx, nz] of [
+        [cx + 1, cz],
+        [cx - 1, cz],
+        [cx, cz + 1],
+        [cx, cz - 1]
+      ]) {
+        const nk = `${nx},${nz}`;
+        if (visited.has(nk)) continue;
+        if (this._isWaterAt(nx, by, nz)) {
+          visited.add(nk);
+          queue.push([nx, nz]);
+        } else if (!isNatural && this.world.getBlock(nx, by, nz) === AIR) {
+          return null;
         }
       }
+    }
+
+    return cells.length >= 3 ? cells : null;
+  }
+
+  ensureFishInContainedPools(maxFish = 16) {
+    const px = this.player.position.x;
+    const py = this.player.position.y;
+    const pz = this.player.position.z;
+    const existing = this.mobs.filter((m) => m.kind === 'fish');
+    let fishCount = existing.length;
+    if (fishCount >= maxFish) return;
+
+    const fishVariants = getEntityBlueprint('fish').ai.variants || ['clownfish', 'tang', 'koi', 'angelfish', 'neon', 'coral'];
+    const checked = new Set();
+    const minY = Math.max(1, Math.floor(py) - 12);
+    const maxY = Math.min(WORLD_HEIGHT - 2, Math.floor(py) + 12);
+    const minX = Math.max(1, Math.floor(px) - 24);
+    const maxX = Math.min(WORLD_SIZE - 2, Math.floor(px) + 24);
+    const minZ = Math.max(1, Math.floor(pz) - 24);
+    const maxZ = Math.min(WORLD_SIZE - 2, Math.floor(pz) + 24);
+
+    for (let y = minY; y <= maxY && fishCount < maxFish; y++) {
+      for (let z = minZ; z <= maxZ && fishCount < maxFish; z += 2) {
+        for (let x = minX; x <= maxX && fishCount < maxFish; x += 2) {
+          const ck = `${x},${y},${z}`;
+          if (checked.has(ck)) continue;
+          if (!this._isWaterAt(x, y, z) || this.world.getBlock(x, y + 1, z) !== AIR) continue;
+
+          const pool = this._findContainedPool(x, y, z);
+          if (!pool) continue;
+
+          const poolKeys = new Set();
+          for (const [cx, cy, cz] of pool) {
+            const k = `${cx},${cy},${cz}`;
+            checked.add(k);
+            poolKeys.add(k);
+          }
+
+          let inPool = 0;
+          for (const f of existing) {
+            const fk = `${Math.floor(f.position.x)},${Math.floor(f.position.y)},${Math.floor(f.position.z)}`;
+            const fkSurf = `${Math.floor(f.position.x)},${y},${Math.floor(f.position.z)}`;
+            if (poolKeys.has(fk) || poolKeys.has(fkSurf)) inPool++;
+          }
+
+          const target = Math.min(3, Math.max(1, Math.floor(pool.length / 4)));
+          while (inPool < target && fishCount < maxFish) {
+            const [sx, sy, sz] = pool[Math.floor(Math.random() * pool.length)];
+            const variant = fishVariants[Math.floor(Math.random() * fishVariants.length)];
+            const m = this.createMobForKind('fish', sx + 0.5, sy + 0.35, sz + 0.5, variant);
+            m.homeY = sy;
+            m.localStateTimer = 1 + Math.random() * 3;
+            m.targetYaw = Math.random() * Math.PI * 2;
+            this.mobs.push(m);
+            existing.push(m);
+            this.group.add(m.root);
+            inPool++;
+            fishCount++;
+          }
+        }
+      }
+    }
+  }
+
+  spawnLocalEcosystemMob(kind, minPlayerDist = 8) {
+    if (kind === 'fish') {
+      this.ensureFishInContainedPools(16);
       return null;
     }
 
@@ -1406,13 +1511,41 @@ export class MobManager {
           m.position.z += dz * 2.8 * dt;
           m.position.y += Math.sin(performance.now() * 0.002 + m.walkTime) * 0.5 * dt;
         } else if (m.kind === 'fish') {
+          const bx = Math.floor(m.position.x);
+          const by = Math.floor(m.position.y);
+          const bz = Math.floor(m.position.z);
+          if (!this._isWaterAt(bx, by, bz)) {
+            let rescued = false;
+            for (const [ox, oy, oz] of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]) {
+              if (this._isWaterAt(bx + ox, by + oy, bz + oz)) {
+                m.position.set(bx + ox + 0.5, by + oy + 0.35, bz + oz + 0.5);
+                m.homeY = by + oy;
+                rescued = true;
+                break;
+              }
+            }
+            if (!rescued) {
+              this.group.remove(m.root);
+              this.mobs.splice(i, 1);
+              continue;
+            }
+          }
           const nx = m.position.x + dx * 1.4 * dt;
           const nz = m.position.z + dz * 1.4 * dt;
-          if (this.world.getBlock(Math.floor(nx), Math.floor(m.position.y), Math.floor(nz)) === WATER) {
+          if (this._canFishSwimAt(nx, m.position.y, nz)) {
             m.position.x = nx;
             m.position.z = nz;
           } else {
-            m.targetYaw += Math.PI * 0.75;
+            m.targetYaw += Math.PI * (0.65 + Math.random() * 0.45);
+          }
+          const poolY = Number.isFinite(m.homeY) ? Math.floor(m.homeY) : Math.floor(m.position.y);
+          const deeper = this._isWaterAt(Math.floor(m.position.x), poolY - 1, Math.floor(m.position.z));
+          const minSwimY = deeper ? poolY - 0.65 : poolY + 0.14;
+          const maxSwimY = poolY + 0.58;
+          const targetY = (minSwimY + maxSwimY) * 0.5 + Math.sin(performance.now() * 0.002 + (m.walkTime || 0)) * ((maxSwimY - minSwimY) * 0.35);
+          const ny = Math.max(minSwimY, Math.min(maxSwimY, m.position.y + (targetY - m.position.y) * Math.min(1, dt * 3)));
+          if (this._isWaterAt(Math.floor(m.position.x), Math.floor(ny), Math.floor(m.position.z))) {
+            m.position.y = ny;
           }
         } else {
           const spd = m.kind === 'rabbit' ? 1.5 : 1.3;
@@ -1482,7 +1615,7 @@ export class MobManager {
       if (rabbitCount < 3) this.spawnLocalEcosystemMob('rabbit', 8);
       if (deerCount < 2) this.spawnLocalEcosystemMob('deer', 12);
       if (!nowNight && birdCount < 3) this.spawnLocalEcosystemMob('bird', 10);
-      if (fishCount < 3) this.spawnLocalEcosystemMob('fish', 8);
+      if (fishCount < 16) this.ensureFishInContainedPools(16);
       if (npcCount < 1) this.spawnLocalEcosystemMob('npc', 8);
     }
   }

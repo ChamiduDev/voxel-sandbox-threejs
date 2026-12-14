@@ -147,17 +147,47 @@ export function buildBirdModel(mob, variant = 'songbird') {
   mob.wings = [wingL, wingR];
 }
 
-export function buildFishModel(mob) {
-  const scaleMat = mkLambert(0x3ea8b8, mob.flashMaterials);
-  const finMat = mkLambert(0xf0932b, mob.flashMaterials);
+const FISH_PALETTES = {
+  clownfish: { body: 0xff6b2b, stripe: 0xffffff, fin: 0x1e293b },
+  tang:      { body: 0x2563eb, stripe: 0x1d4ed8, fin: 0xfacc15 },
+  koi:       { body: 0xf8fafc, stripe: 0xef4444, fin: 0xf59e0b },
+  angelfish: { body: 0xfbbf24, stripe: 0x1e3a8a, fin: 0xfde047 },
+  neon:      { body: 0x06b6d4, stripe: 0x38bdf8, fin: 0xec4899 },
+  coral:     { body: 0xf43f5e, stripe: 0xfda4af, fin: 0x2dd4bf }
+};
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.42), scaleMat);
+export function buildFishModel(mob, variant = 'clownfish') {
+  const pal = FISH_PALETTES[variant] || FISH_PALETTES.clownfish;
+  const bodyMat = mkLambert(pal.body, mob.flashMaterials);
+  const stripeMat = mkLambert(pal.stripe, mob.flashMaterials);
+  const finMat = mkLambert(pal.fin, mob.flashMaterials);
+  const eyeMat = mkLambert(0x0f172a, mob.flashMaterials);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.42), bodyMat);
   body.position.set(0, 0.16, 0);
   mob.root.add(body);
+
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.225, 0.1), stripeMat);
+  stripe.position.set(0, 0.16, -0.02);
+  mob.root.add(stripe);
 
   const dorsal = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 0.18), finMat);
   dorsal.position.set(0, 0.3, 0.02);
   mob.root.add(dorsal);
+
+  mob.sideFins = [];
+  for (const sx of [-0.11, 0.11]) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.1), finMat);
+    fin.position.set(sx, 0.14, -0.04);
+    mob.root.add(fin);
+    mob.sideFins.push(fin);
+  }
+
+  for (const ex of [-0.095, 0.095]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.045, 0.045), eyeMat);
+    eye.position.set(ex, 0.2, -0.13);
+    mob.root.add(eye);
+  }
 
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, 0.16, 0.21);
@@ -320,8 +350,14 @@ export function animateMobVisuals(mob, dt, speed, state) {
   }
 
   if (mob.kind === 'fish' && mob.tailPivot) {
-    mob.walkTime = (mob.walkTime || 0) + dt * (4 + speed * 4);
-    mob.tailPivot.rotation.y = Math.sin(mob.walkTime) * 0.45;
+    mob.walkTime = (mob.walkTime || 0) + dt * (5 + speed * 4);
+    mob.tailPivot.rotation.y = Math.sin(mob.walkTime) * 0.48;
+    if (mob.sideFins && mob.sideFins.length === 2) {
+      const flutter = Math.sin(mob.walkTime * 1.4) * 0.35;
+      mob.sideFins[0].rotation.z = flutter;
+      mob.sideFins[1].rotation.z = -flutter;
+    }
+    mob.root.rotation.z = Math.sin(mob.walkTime * 0.5) * 0.06;
     return;
   }
 

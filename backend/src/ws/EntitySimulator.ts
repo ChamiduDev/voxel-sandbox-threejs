@@ -5,7 +5,7 @@ import {
 } from '../../../engine/src/entities/EntityRegistry.js';
 import { Quadtree } from '../../../engine/src/spatial/Quadtree.js';
 import { findNextStepAStar } from '../../../engine/src/spatial/Pathfinder.js';
-import { GRASS } from '../../../engine/src/world/TerrainGenerator.js';
+import { AIR, GRASS } from '../../../engine/src/world/TerrainGenerator.js';
 import { EntityAnimState, LiveEntityState, LivePlayerState } from '../types.js';
 import {
   MAX_Y,
@@ -185,6 +185,12 @@ export class EntitySimulator {
     for (const bp of getAllEntityBlueprints()) {
       if (bp.ai.dayOnly && isNight) continue;
       if (bp.ai.nightOnly && !isNight) continue;
+      if (bp.physics.locomotion === 'swim') {
+        if (this.ensureFishInContainedPools(entities, px, py, pz, bp.ai.spawnCap ?? 16)) {
+          spawnedAny = true;
+        }
+        continue;
+      }
       const cap = bp.ai.spawnCap ?? 2;
       let cur = counts.get(bp.kind) || 0;
       let guard = 0;
@@ -195,6 +201,123 @@ export class EntitySimulator {
           spawnedAny = true;
         } else {
           break;
+        }
+      }
+    }
+
+    return spawnedAny;
+  }
+
+  /**
+   * Finds a contained (non-flowing) waterbody at surface level `by` starting from (bx, by, bz).
+   * Returns its cells if it has >= 3 water cells, has no AIR floor leak, and is either
+   * enclosed on all sides at `by` or is natural sea-level water (by <= WATER_LEVEL).
+   */
+  private findContainedPool(bx: number, by: number, bz: number): Array<[number, number, number]> | null {
+    if (!this.terrain.isWater(bx, by, bz)) return null;
+    if (this.terrain.getBlock(bx, by + 1, bz) !== AIR) return null;
+
+    const MAX_SCAN = 256;
+    const isNatural = by <= WATER_LEVEL;
+    const visited = new Set<string>([`${bx},${bz}`]);
+    const queue: Array<[number, number]> = [[bx, bz]];
+    const cells: Array<[number, number, number]> = [];
+    let head = 0;
+
+    while (head < queue.length) {
+      if (visited.size > MAX_SCAN) {
+        return isNatural ? cells : null;
+      }
+      const [cx, cz] = queue[head++];
+      if (this.terrain.getBlock(cx, by - 1, cz) === AIR) return null;
+      if (this.terrain.getBlock(cx, by + 1, cz) !== AIR) continue;
+      cells.push([cx, by, cz]);
+
+      for (const [nx, nz] of [
+        [cx + 1, cz],
+        [cx - 1, cz],
+        [cx, cz + 1],
+        [cx, cz - 1],
+      ]) {
+        const nk = `${nx},${nz}`;
+        if (visited.has(nk)) continue;
+        if (this.terrain.isWater(nx, by, nz)) {
+          visited.add(nk);
+          queue.push([nx, nz]);
+        } else if (!isNatural && this.terrain.getBlock(nx, by, nz) === AIR) {
+          // Open edge above sea level -> flowing stream, not contained
+          return null;
+        }
+      }
+    }
+
+    return cells.length >= 3 ? cells : null;
+  }
+
+  private ensureFishInContainedPools(
+    entities: Map<string, SimEntity>,
+    px: number,
+    py: number,
+    pz: number,
+    maxFishNearby: number
+  ): boolean {
+    let existingFish = 0;
+    const fishPositions: Array<[number, number, number]> = [];
+    for (const e of entities.values()) {
+      if (e.kind !== 'fish') continue;
+      const dSq = (e.x - px) ** 2 + (e.z - pz) ** 2;
+      if (dSq <= 96 * 96) {
+        existingFish++;
+        fishPositions.push([e.x, e.y, e.z]);
+      }
+    }
+    if (existingFish >= maxFishNearby) return false;
+
+    const checkedCells = new Set<string>();
+    const minY = Math.max(MIN_Y + 2, Math.floor(py) - 14);
+    const maxY = Math.min(MAX_Y - 2, Math.floor(py) + 14);
+    const minX = Math.floor(px) - 42;
+    const maxX = Math.floor(px) + 42;
+    const minZ = Math.floor(pz) - 42;
+    const maxZ = Math.floor(pz) + 42;
+
+    let spawnedAny = false;
+    for (let y = minY; y <= maxY && existingFish < maxFishNearby; y++) {
+      for (let z = minZ; z <= maxZ && existingFish < maxFishNearby; z += 2) {
+        for (let x = minX; x <= maxX && existingFish < maxFishNearby; x += 2) {
+          const ck = `${x},${y},${z}`;
+          if (checkedCells.has(ck)) continue;
+          if (!this.terrain.isWater(x, y, z) || this.terrain.getBlock(x, y + 1, z) !== AIR) continue;
+
+          const pool = this.findContainedPool(x, y, z);
+          if (!pool) continue;
+
+          const poolKeySet = new Set<string>();
+          for (const [cx, cy, cz] of pool) {
+            const k = `${cx},${cy},${cz}`;
+            checkedCells.add(k);
+            poolKeySet.add(k);
+          }
+
+          let fishInPool = 0;
+          for (const [fx, fy, fz] of fishPositions) {
+            const fk = `${Math.floor(fx)},${Math.floor(fy)},${Math.floor(fz)}`;
+            if (poolKeySet.has(fk) || poolKeySet.has(`${Math.floor(fx)},${y},${Math.floor(fz)}`)) {
+              fishInPool++;
+            }
+          }
+
+          const targetCount = Math.min(3, Math.max(1, Math.floor(pool.length / 4)));
+          while (fishInPool < targetCount && existingFish < maxFishNearby) {
+            const [sx, sy, sz] = pool[Math.floor(Math.random() * pool.length)];
+            const ent = this.createEntity('fish', sx + 0.5, sy + 0.35, sz + 0.5);
+            ent.homeY = sy;
+            entities.set(ent.id, ent);
+            fishPositions.push([ent.x, ent.y, ent.z]);
+            fishInPool++;
+            existingFish++;
+            spawnedAny = true;
+          }
         }
       }
     }
@@ -413,24 +536,92 @@ export class EntitySimulator {
     }
   }
 
-  private stepSwimPhysics(e: SimEntity, dt: number): void {
-    e.state = 'swim';
-    const nx = e.x + e.vx * dt;
-    const nz = e.z + e.vz * dt;
-    const bx = Math.floor(nx);
-    const bz = Math.floor(nz);
+  private canSwimAt(x: number, y: number, z: number): boolean {
+    const by = Math.floor(y);
+    const margin = 0.24;
+    return (
+      this.terrain.isWater(Math.floor(x), by, Math.floor(z)) &&
+      this.terrain.isWater(Math.floor(x + margin), by, Math.floor(z)) &&
+      this.terrain.isWater(Math.floor(x - margin), by, Math.floor(z)) &&
+      this.terrain.isWater(Math.floor(x), by, Math.floor(z + margin)) &&
+      this.terrain.isWater(Math.floor(x), by, Math.floor(z - margin))
+    );
+  }
 
-    if (this.terrain.isWater(bx, Math.floor(e.y), bz) && !this.terrain.isSolid(bx, Math.floor(e.y), bz)) {
-      e.x = nx;
-      e.z = nz;
-    } else {
-      e.targetYaw += Math.PI * 0.75 + (Math.random() - 0.5);
-      e.vx = -Math.sin(e.targetYaw) * 1.4;
-      e.vz = -Math.cos(e.targetYaw) * 1.4;
+  private stepSwimPhysics(e: SimEntity, dt: number, speed: number): void {
+    e.state = 'swim';
+    const bx = Math.floor(e.x);
+    const bz = Math.floor(e.z);
+    const by = Math.floor(e.y);
+
+    // Safety: if current block is no longer water, relocate to nearest water block or stop
+    if (!this.terrain.isWater(bx, by, bz)) {
+      let rescued = false;
+      for (const [ox, oy, oz] of [
+        [0, 1, 0], [0, -1, 0],
+        [1, 0, 0], [-1, 0, 0],
+        [0, 0, 1], [0, 0, -1],
+      ]) {
+        if (this.terrain.isWater(bx + ox, by + oy, bz + oz)) {
+          e.x = bx + ox + 0.5;
+          e.y = by + oy + 0.35;
+          e.z = bz + oz + 0.5;
+          e.homeY = by + oy;
+          rescued = true;
+          break;
+        }
+      }
+      if (!rescued) {
+        e.hp = 0;
+        return;
+      }
     }
 
-    const targetWaterY = WATER_LEVEL - 0.4 + Math.sin(e.stateTimer * 2) * 0.25;
-    const ny = Math.max(2, Math.min(WATER_LEVEL + 0.05, e.y + (targetWaterY - e.y) * Math.min(1, dt * 3)));
+    e.wanderTimer -= dt;
+    if (e.wanderTimer <= 0) {
+      e.targetYaw += (Math.random() - 0.5) * Math.PI * 1.1;
+      e.wanderTimer = 1.6 + Math.random() * 2.4;
+    }
+
+    let vx = -Math.sin(e.targetYaw) * speed;
+    let vz = -Math.cos(e.targetYaw) * speed;
+    const nx = e.x + vx * dt;
+    const nz = e.z + vz * dt;
+
+    if (this.canSwimAt(nx, e.y, nz)) {
+      e.x = nx;
+      e.z = nz;
+      e.vx = vx;
+      e.vz = vz;
+    } else {
+      // Pick a valid neighboring water direction smoothly
+      let turned = false;
+      for (let i = 0; i < 6; i++) {
+        const candYaw = e.targetYaw + Math.PI * (0.5 + i * 0.25);
+        const cvx = -Math.sin(candYaw) * speed;
+        const cvz = -Math.cos(candYaw) * speed;
+        if (this.canSwimAt(e.x + cvx * Math.max(dt, 0.12), e.y, e.z + cvz * Math.max(dt, 0.12))) {
+          e.targetYaw = candYaw;
+          e.vx = cvx;
+          e.vz = cvz;
+          turned = true;
+          break;
+        }
+      }
+      if (!turned) {
+        e.targetYaw += Math.PI;
+        e.vx = 0;
+        e.vz = 0;
+      }
+    }
+
+    // Clamp vertical swim height strictly below the water surface and above the floor
+    const poolY = Number.isFinite(e.homeY) ? Math.floor(e.homeY) : Math.floor(e.y);
+    const deeperBelow = this.terrain.isWater(Math.floor(e.x), poolY - 1, Math.floor(e.z));
+    const minSwimY = (deeperBelow ? poolY - 0.65 : poolY + 0.14);
+    const maxSwimY = poolY + 0.58;
+    const targetWaterY = (minSwimY + maxSwimY) * 0.5 + Math.sin(e.stateTimer * 2.2) * ((maxSwimY - minSwimY) * 0.38);
+    const ny = Math.max(minSwimY, Math.min(maxSwimY, e.y + (targetWaterY - e.y) * Math.min(1, dt * 3)));
     if (this.terrain.isWater(Math.floor(e.x), Math.floor(ny), Math.floor(e.z))) {
       e.y = ny;
     }
@@ -517,8 +708,12 @@ export class EntitySimulator {
         }
         this.stepFlyPhysics(e, dt, isNight, isRaining);
       } else if (spec.locomotion === 'swim') {
-        this.stepWander(e, dt, spec.walkSpeed, spec.width, spec.height, false, ai.behavior);
-        this.stepSwimPhysics(e, dt);
+        this.stepSwimPhysics(e, dt, spec.walkSpeed * 0.85);
+        if (e.hp <= 0) {
+          entities.delete(e.id);
+          result.dirty = true;
+          continue;
+        }
       } else if (ai.behavior === 'hostile') {
         const aggro = ai.aggroRadius ?? 18;
         if (!nearestPlayer.godMode && nearestDistSq <= aggro * aggro) {
