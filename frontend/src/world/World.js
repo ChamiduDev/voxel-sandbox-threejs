@@ -152,8 +152,8 @@ export const BLOCK_DEFS = {
   [FURNACE]:          { name: 'Furnace',          top: 'furnace_side',     side: 'furnace_front',    bottom: 'furnace_side',     hardness: 1.80, solid: true,  opaque: true,  color: 0x7c7e82 },
   [CHEST]:            { name: 'Chest',            top: 'chest_side',       side: 'chest_front',      bottom: 'chest_side',       hardness: 1.20, solid: true,  opaque: true,  color: 0x9c6c36 },
   [TNT]:              { name: 'TNT',              top: 'tnt_top',          side: 'tnt_side',         bottom: 'tnt_top',          hardness: 0.35, solid: true,  opaque: true,  color: 0xc42a22 },
-  [REDSTONE_WIRE]:    { name: 'Redstone Wire',    top: 'redstone_wire_off',side: 'redstone_wire_off',bottom: 'redstone_wire_off',hardness: 0.25, solid: true,  opaque: true,  color: 0x701212 },
-  [REDSTONE_WIRE_ON]: { name: 'Redstone Wire (On)',top:'redstone_wire_on', side: 'redstone_wire_on', bottom: 'redstone_wire_on', hardness: 0.25, solid: true,  opaque: true,  color: 0xfa3024 },
+  [REDSTONE_WIRE]:    { name: 'Redstone Wire',    top: 'redstone_wire_off',side: 'redstone_wire_off_v',front: 'wire_stone_empty', back: 'wire_stone_empty', bottom: 'redstone_wire_off',hardness: 0.25, solid: true,  opaque: true,  color: 0x701212 },
+  [REDSTONE_WIRE_ON]: { name: 'Redstone Wire (On)',top:'redstone_wire_off', side: 'redstone_wire_off_v', front: 'wire_stone_empty', back: 'wire_stone_empty', bottom: 'redstone_wire_off', hardness: 0.25, solid: true,  opaque: true,  color: 0x701212 },
   [LEVER_OFF]:        { name: 'Lever Switch',     top: 'lever_off',        side: 'lever_off',        bottom: 'cobblestone',      hardness: 0.45, solid: true,  opaque: true,  color: 0x727478 },
   [LEVER_ON]:         { name: 'Lever Switch (On)',top: 'lever_on',         side: 'lever_on',         bottom: 'cobblestone',      hardness: 0.45, solid: true,  opaque: true,  color: 0xee3e2a },
   [REDSTONE_LAMP_OFF]:{ name: 'Redstone Lamp',    top: 'redstone_lamp_off',side: 'redstone_lamp_off',bottom: 'redstone_lamp_off',hardness: 0.65, solid: true,  opaque: true,  color: 0x16181e },
@@ -286,6 +286,8 @@ export class World {
     this.primedTnt = new Map();
     this.recentExplosions = new Map();
     this.programmableConfigs = new Map();
+    this.wireAxes = new Map();
+    this.lastWireAxis = 'x';
     this.blockColors = new Map();
     this.lampGlowMeshes = new Map();
     this._lampGlowGeo = new THREE.BoxGeometry(1.012, 1.012, 1.012);
@@ -510,6 +512,11 @@ export class World {
       if (lz === 15) this.dirtyChunks.add(`${cx},${cy},${cz + 1}`);
       this.syncLampVisual(x, y, z, type);
       if (recordMod && !this._updatingRedstone) {
+        if (type === REDSTONE_WIRE) {
+          this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
+        } else if (type === AIR) {
+          this.wireAxes.delete(`${x},${y},${z}`);
+        }
         this.triggerRedstoneAround(x, y, z, type);
       }
       return true;
@@ -541,6 +548,11 @@ export class World {
     // Trigger downhill water flow simulation in singleplayer
     this.syncLampVisual(x, y, z, type);
     if (recordMod && !this._updatingRedstone) {
+      if (type === REDSTONE_WIRE) {
+        this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
+      } else if (type === AIR) {
+        this.wireAxes.delete(`${x},${y},${z}`);
+      }
       this.triggerRedstoneAround(x, y, z, type);
     }
     if (recordMod && !this.streamingMode) {
@@ -627,6 +639,45 @@ export class World {
         }
       }
     }
+  }
+
+  cycleWireAxis(x, y, z) {
+    const key = `${x},${y},${z}`;
+    const cur = this.wireAxes.get(key) || 'x';
+    const next = cur === 'x' ? 'z' : cur === 'z' ? 'y' : 'x';
+    this.wireAxes.set(key, next);
+    this.lastWireAxis = next;
+    if (this.streamingMode) {
+      this.dirtyChunks.add(`${Math.floor(x / CHUNK_SIZE)},${Math.floor(y / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`);
+    } else {
+      this.markDirty(x >> 4, z >> 4);
+    }
+    this.updateRedstoneNetwork(x, y, z);
+    return next;
+  }
+
+  getWireNeighbors(x, y, z, type) {
+    if (type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON) {
+      const axis = this.wireAxes.get(`${x},${y},${z}`) || 'x';
+      if (axis === 'x') return [[x + 1, y, z], [x - 1, y, z]];
+      if (axis === 'z') return [[x, y, z + 1], [x, y, z - 1]];
+      return [[x, y + 1, z], [x, y - 1, z]];
+    }
+    return [
+      [x + 1, y, z], [x - 1, y, z],
+      [x, y + 1, z], [x, y - 1, z],
+      [x, y, z + 1], [x, y, z - 1]
+    ];
+  }
+
+  canWireConnect(fromX, fromY, fromZ, fromType, toX, toY, toZ, toType) {
+    if (toType === REDSTONE_WIRE || toType === REDSTONE_WIRE_ON) {
+      const axis = this.wireAxes.get(`${toX},${toY},${toZ}`) || 'x';
+      if (axis === 'x' && (toY !== fromY || toZ !== fromZ)) return false;
+      if (axis === 'z' && (toY !== fromY || toX !== fromX)) return false;
+      if (axis === 'y' && (toX !== fromX || toZ !== fromZ)) return false;
+    }
+    return true;
   }
 
   getLampColor(x, y, z) {
@@ -743,17 +794,13 @@ export class World {
         if (b === LEVER_ON || (b === PROGRAMMABLE_BLOCK && prog?.outputOn)) {
           sources.push([cx, cy, cz, 64]);
         }
-        const nbs = [
-          [cx + 1, cy, cz], [cx - 1, cy, cz],
-          [cx, cy + 1, cz], [cx, cy - 1, cz],
-          [cx, cy, cz + 1], [cx, cy, cz - 1]
-        ];
+        const nbs = this.getWireNeighbors(cx, cy, cz, b);
         for (const [nx, ny, nz] of nbs) {
           if (ny < minY || ny > maxY) continue;
           const nk = `${nx},${ny},${nz}`;
           if (scanned.has(nk)) continue;
           const nb = this.getBlock(nx, ny, nz);
-          if (isRedstoneConductive(nb)) {
+          if (isRedstoneConductive(nb) && this.canWireConnect(cx, cy, cz, b, nx, ny, nz, nb)) {
             scanned.add(nk);
             scanQ.push([nx, ny, nz]);
           }
@@ -769,16 +816,14 @@ export class World {
       while (bfsQ.length > 0) {
         const [cx, cy, cz, p] = bfsQ.shift();
         if (p <= 1) continue;
-        const nbs = [
-          [cx + 1, cy, cz], [cx - 1, cy, cz],
-          [cx, cy + 1, cz], [cx, cy - 1, cz],
-          [cx, cy, cz + 1], [cx, cy, cz - 1]
-        ];
+        const cb = this.getBlock(cx, cy, cz);
+        const nbs = this.getWireNeighbors(cx, cy, cz, cb);
         for (const [nx, ny, nz] of nbs) {
           if (ny < minY || ny > maxY) continue;
           const nk = `${nx},${ny},${nz}`;
           const nb = this.getBlock(nx, ny, nz);
           if (!isRedstoneConductive(nb)) continue;
+          if (!this.canWireConnect(cx, cy, cz, cb, nx, ny, nz, nb)) continue;
           const nextP = p - 1;
           if ((powerMap.get(nk) || 0) < nextP) {
             powerMap.set(nk, nextP);
@@ -1321,7 +1366,14 @@ export class World {
       : new THREE.BoxGeometry(1, 1, 1);
     if (isBush) geo.translate(0, -0.07, 0);
     const uv = geo.attributes.uv;
-    const faceTiles = [def.side, def.side, def.top, def.bottom, def.side, def.side];
+    const faceTiles = [
+      def.right || def.side,
+      def.left || def.side,
+      def.top,
+      def.bottom,
+      def.front || def.side,
+      def.back || def.side
+    ];
 
     for (let f = 0; f < 6; f++) {
       const [gx, gy] = TILES[faceTiles[f]];
@@ -1430,8 +1482,20 @@ export class World {
       mesh.frustumCulled = true;
       mesh.matrixAutoUpdate = false;
 
+      const isWire = type === REDSTONE_WIRE || type === REDSTONE_WIRE_ON;
       for (let i = 0; i < count; i++) {
-        dummy.position.set(arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]);
+        const px = arr[i * 3];
+        const py = arr[i * 3 + 1];
+        const pz = arr[i * 3 + 2];
+        dummy.position.set(px, py, pz);
+        if (isWire) {
+          const axis = this.wireAxes.get(`${Math.floor(px)},${Math.floor(py)},${Math.floor(pz)}`) || 'x';
+          if (axis === 'z') dummy.rotation.set(0, Math.PI / 2, 0);
+          else if (axis === 'y') dummy.rotation.set(Math.PI / 2, 0, 0);
+          else dummy.rotation.set(0, 0, 0);
+        } else {
+          dummy.rotation.set(0, 0, 0);
+        }
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       }

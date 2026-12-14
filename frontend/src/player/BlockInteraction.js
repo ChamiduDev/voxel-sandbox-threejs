@@ -581,6 +581,12 @@ export class BlockInteraction {
       this.hud.showToast(`Lamp Color: ${color.name}`, 1.2);
       return true;
     }
+    if (t.type === REDSTONE_WIRE || t.type === REDSTONE_WIRE_ON) {
+      const axis = this.world.cycleWireAxis(t.x, t.y, t.z);
+      const label = axis === 'x' ? 'East-West (X)' : axis === 'z' ? 'North-South (Z)' : 'Vertical (Y)';
+      this.hud.showToast(`Wire Flow: ${label}`, 1.2);
+      return true;
+    }
     return false;
   }
 
@@ -624,6 +630,11 @@ export class BlockInteraction {
     }
     if (this.target && this.target.type === PROGRAMMABLE_BLOCK) {
       return { badge: 'PROGRAMMABLE GATE', badgeClass: 'unlocked', lines: ['[E] Configure Clock / Logic'] };
+    }
+    if (this.target && (this.target.type === REDSTONE_WIRE || this.target.type === REDSTONE_WIRE_ON)) {
+      const axis = this.world.wireAxes.get(`${this.target.x},${this.target.y},${this.target.z}`) || 'x';
+      const label = axis === 'x' ? 'X' : axis === 'z' ? 'Z' : 'Y';
+      return { badge: `WIRE (${label})`, badgeClass: 'unlocked', lines: ['[E] Rotate Wire Flow'] };
     }
     if (this.target && (this.target.type === REDSTONE_LAMP_OFF || this.target.type === REDSTONE_LAMP_ON || this.target.type === GLOWING_LAMP)) {
       const color = this.world.getLampColor(this.target.x, this.target.y, this.target.z);
