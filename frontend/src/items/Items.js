@@ -9,6 +9,7 @@ import {
   SAND,
   CLAY,
   WOOL,
+  SNOW,
   BRICKS,
   STONE_BRICKS,
   SANDSTONE,
@@ -35,6 +36,8 @@ export const ITEM_TORCH = 'torch';
 export const ITEM_DOOR = 'door';
 export const ITEM_CRAFTING_TABLE = 'crafting_table';
 export const ITEM_BED = 'bed';
+export const ITEM_BUCKET_EMPTY = 'bucket_empty';
+export const ITEM_BUCKET_WATER = 'bucket_water';
 
 export const FOOD_APPLE = 'apple';
 export const FOOD_BERRIES = 'berries';
@@ -53,7 +56,9 @@ export const MATERIAL_DEFS = {
   [ITEM_TORCH]: { name: 'Torch' },
   [ITEM_DOOR]: { name: 'Wooden Door' },
   [ITEM_CRAFTING_TABLE]: { name: 'Crafting Table' },
-  [ITEM_BED]: { name: 'Bed Telepad' }
+  [ITEM_BED]: { name: 'Bed Telepad' },
+  [ITEM_BUCKET_EMPTY]: { name: 'Empty Bucket' },
+  [ITEM_BUCKET_WATER]: { name: 'Water Bucket' }
 };
 
 export const FOOD_DEFS = {
@@ -162,6 +167,27 @@ export const CRAFTING_RECIPES = [
     ],
     output: { item: TOOL_STONE_HOE, count: 1 },
     note: 'Upgrades Hoe — faster soil digging & tilling (Crafting Table)'
+  },
+  {
+    id: 'craft_bucket_empty',
+    title: 'Empty Bucket',
+    category: 'tools',
+    ingredients: [
+      { item: IRON_ORE, count: 3 }
+    ],
+    output: { item: ITEM_BUCKET_EMPTY, count: 1 },
+    note: 'Right-click water to fill, or craft with Snow'
+  },
+  {
+    id: 'craft_bucket_water_snow',
+    title: 'Water Bucket (Snow)',
+    category: 'tools',
+    ingredients: [
+      { item: ITEM_BUCKET_EMPTY, count: 1 },
+      { item: SNOW, count: 1 }
+    ],
+    output: { item: ITEM_BUCKET_WATER, count: 1 },
+    note: 'Right-click anywhere to place flowing water'
   },
   {
     id: 'craft_bricks',

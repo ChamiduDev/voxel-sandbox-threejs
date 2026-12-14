@@ -1178,6 +1178,24 @@ export function drawToolIcon(ctx, itemType, size = 32) {
       p(3 + i, 12 - i, i % 2 === 0 ? wood : woodDark);
       if (i > 0 && i < 9) p(3 + i, 13 - i, woodLight);
     }
+  } else if (itemType === 'bucket_empty' || itemType === 'bucket_water') {
+    const rim = '#cfd4da';
+    const body = '#9aa0a6';
+    const shade = '#63686e';
+    for (let y = 5; y <= 13; y++) {
+      const inset = y >= 11 ? 1 : 0;
+      for (let x = 4 + inset; x <= 11 - inset; x++) {
+        if (y === 5) p(x, y, rim);
+        else if (x === 4 + inset || x === 11 - inset || y === 13) p(x, y, shade);
+        else p(x, y, body);
+      }
+    }
+    if (itemType === 'bucket_water') {
+      for (let x = 5; x <= 10; x++) {
+        p(x, 6, '#38bdf8');
+        p(x, 7, '#0284c7');
+      }
+    }
   } else if (itemType === 'door') {
     for (let y = 1; y <= 14; y++) {
       for (let x = 4; x <= 11; x++) {

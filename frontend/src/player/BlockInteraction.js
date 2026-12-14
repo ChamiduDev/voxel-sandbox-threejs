@@ -49,6 +49,8 @@ import {
   ITEM_DOOR,
   ITEM_CRAFTING_TABLE,
   ITEM_BED,
+  ITEM_BUCKET_EMPTY,
+  ITEM_BUCKET_WATER,
   FOOD_APPLE,
   FOOD_BERRIES,
   FOOD_DEFS,
@@ -218,7 +220,7 @@ export class BlockInteraction {
   /* ------------------------------------------------------------------ */
   /*  Voxel raycast (Amanatides & Woo)                                  */
   /* ------------------------------------------------------------------ */
-  raycast(origin, dir, maxDist) {
+  raycast(origin, dir, maxDist, includeWater = false) {
     let x = Math.floor(origin.x);
     let y = Math.floor(origin.y);
     let z = Math.floor(origin.z);
@@ -240,7 +242,7 @@ export class BlockInteraction {
 
     for (let i = 0; i < 256; i++) {
       const type = this.world.getBlock(x, y, z);
-      if (type !== AIR && type !== WATER) {
+      if (type !== AIR && (includeWater || type !== WATER)) {
         return { x, y, z, nx, ny, nz, type, dist };
       }
 
@@ -914,6 +916,40 @@ export class BlockInteraction {
     // 2. Eat held food item if hp < maxHp
     if (isFood(selected)) {
       this.tryEatSelectedFood();
+      return;
+    }
+
+    // 2b. Empty Bucket: scoop water from pond/river/waterfall
+    if (selected === ITEM_BUCKET_EMPTY) {
+      if (!this.hud.hasItem(ITEM_BUCKET_EMPTY)) return;
+      const waterHit = this.raycast(this._origin, this._dir, this.maxDistance, true);
+      if (waterHit && waterHit.type === WATER) {
+        this.world.setBlock(waterHit.x, waterHit.y, waterHit.z, AIR, true);
+        this.hud.addItem(ITEM_BUCKET_EMPTY, -1);
+        this.hud.addItem(ITEM_BUCKET_WATER, 1);
+        this.particles.spawn(waterHit.x + 0.5, waterHit.y + 0.7, waterHit.z + 0.5, 0x38bdf8, 10, 0.35, 0.5, 0.5);
+        this.hud.showToast('Filled Water Bucket', 1.2);
+        this.player.swing();
+        if (this.onStateChange) this.onStateChange();
+      }
+      return;
+    }
+
+    // 2c. Water Bucket: place flowing water block
+    if (selected === ITEM_BUCKET_WATER) {
+      if (!this.hud.hasItem(ITEM_BUCKET_WATER) || !this.target) return;
+      const t = this.target;
+      const px = t.x + t.nx;
+      const py = t.y + t.ny;
+      const pz = t.z + t.nz;
+      const existing = this.world.getBlock(px, py, pz);
+      if (existing !== AIR && existing !== WATER) return;
+      this.world.setBlock(px, py, pz, WATER, true);
+      this.hud.addItem(ITEM_BUCKET_WATER, -1);
+      this.hud.addItem(ITEM_BUCKET_EMPTY, 1);
+      this.particles.spawn(px + 0.5, py + 0.6, pz + 0.5, 0x38bdf8, 12, 0.4, 0.55, 0.5);
+      this.player.swing();
+      if (this.onStateChange) this.onStateChange();
       return;
     }
 
