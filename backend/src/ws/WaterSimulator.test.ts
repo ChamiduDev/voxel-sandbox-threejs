@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { AIR, STONE, WATER, WATER_SOURCE } from '../../../engine/src/world/TerrainGenerator.js';
-import { WaterAdapter, WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
+import { WATER_FLOOR_Y, WaterAdapter, WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
 import { SparseBlockStore } from '../world/SparseBlockStore.js';
 import { migrateWaterComponents } from '../scripts/migrateWaterSources.js';
 import { removeCustomWaterFromStore } from '../scripts/removeCustomWater.js';
 
-function createWaterHarness(naturalWater = new Set<string>()) {
+function createWaterHarness(naturalWater = new Set<string>(), minY = -2048) {
   const blocks = new Map<string, number>();
   const sim = new WaterSimulator();
   const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
@@ -22,7 +22,7 @@ function createWaterHarness(naturalWater = new Set<string>()) {
   };
 
   const adapter: WaterAdapter = {
-    minY: -64,
+    minY,
     maxY: 256,
     getBlock,
     setBlock,
@@ -37,91 +37,68 @@ function createWaterHarness(naturalWater = new Set<string>()) {
   return { sim, adapter, getBlock, place };
 }
 
-describe('Shared WaterSimulator & Migrations', () => {
-  it('flows up to 10 blocks in open channels and drains the covered downstream side over time', () => {
+describe('Shared WaterSimulator (Unlimited Downhill, Pond Basins, -2000 Floor)', () => {
+  it('fills a closed 30x30 basin (900 cells, > old 512 cap) to one flat Y level', () => {
     const { sim, adapter, getBlock, place } = createWaterHarness();
 
-    // Solid channel floor at y=19, walls at z=-1 and z=1 so flow goes +X from (0,20,0)
-    for (let x = -1; x <= 13; x++) {
-      place(x, 19, 0, STONE);
-      place(x, 20, -1, STONE);
-      place(x, 20, 1, STONE);
-    }
-    place(-1, 20, 0, STONE);
-
-    // Place WATER_SOURCE at (0,20,0) and let it flow 10 blocks
-    place(0, 20, 0, WATER_SOURCE);
-    for (let i = 0; i < 14; i++) {
-      sim.step(adapter, 24, 16);
-    }
-
-    expect(getBlock(0, 20, 0)).toBe(WATER_SOURCE);
-    for (let x = 1; x <= 10; x++) {
-      expect(getBlock(x, 20, 0)).toBe(WATER);
-    }
-    expect(getBlock(11, 20, 0)).toBe(AIR);
-
-    // Cover/block the water path at (3,20,0)
-    place(3, 20, 0, STONE);
-
-    // Step drain gradually (1 op per tick) -> drains downstream x=4..10 over time
-    sim.step(adapter, 24, 1);
-    expect(getBlock(4, 20, 0)).toBe(AIR);
-    expect(getBlock(5, 20, 0)).toBe(WATER); // still draining over time
-
-    for (let i = 0; i < 14; i++) {
-      sim.step(adapter, 24, 1);
-    }
-
-    // Source side (x=1,2) remains WATER; other side of cover (x=4..10) is fully drained!
-    expect(getBlock(0, 20, 0)).toBe(WATER_SOURCE);
-    expect(getBlock(1, 20, 0)).toBe(WATER);
-    expect(getBlock(2, 20, 0)).toBe(WATER);
-    for (let x = 4; x <= 10; x++) {
-      expect(getBlock(x, 20, 0)).toBe(AIR);
-    }
-  });
-
-  it('flows directly down at most 10 blocks when not contained', () => {
-    const { sim, adapter, getBlock, place } = createWaterHarness();
-
-    // Place WATER_SOURCE high in the air at (0, 30, 0)
-    place(0, 30, 0, WATER_SOURCE);
-    for (let i = 0; i < 15; i++) {
-      sim.step(adapter, 24, 16);
-    }
-
-    expect(getBlock(0, 30, 0)).toBe(WATER_SOURCE);
-    for (let dy = 1; dy <= 10; dy++) {
-      expect(getBlock(0, 30 - dy, 0)).toBe(WATER);
-    }
-    expect(getBlock(0, 19, 0)).toBe(AIR);
-  });
-
-  it('fills an entire contained area at the same level as WATER_SOURCE even beyond 10 blocks', () => {
-    const { sim, adapter, getBlock, place } = createWaterHarness();
-
-    // Build a 14x14 enclosed basin at y=20 (interior x=1..14, z=1..14, floor y=19)
-    for (let x = 0; x <= 15; x++) {
-      for (let z = 0; z <= 15; z++) {
+    // 30x30 interior x=1..30, z=1..30 at y=20, floor at y=19, walls at 0 and 31
+    for (let x = 0; x <= 31; x++) {
+      for (let z = 0; z <= 31; z++) {
         place(x, 19, z, STONE);
-        if (x === 0 || x === 15 || z === 0 || z === 15) {
+        if (x === 0 || x === 31 || z === 0 || z === 31) {
           place(x, 20, z, STONE);
         }
       }
     }
 
     place(1, 20, 1, WATER_SOURCE);
-    for (let i = 0; i < 15; i++) {
-      sim.step(adapter, 32, 16);
+    for (let i = 0; i < 10; i++) {
+      sim.step(adapter, 24, 16);
     }
 
-    // Far corner (14, 20, 14) is 26 Manhattan blocks away and must be filled!
-    expect(getBlock(14, 20, 14)).toBe(WATER);
-    expect(getBlock(1, 20, 14)).toBe(WATER);
-    expect(getBlock(14, 20, 1)).toBe(WATER);
-    // Above the basin stays AIR
-    expect(getBlock(14, 21, 14)).toBe(AIR);
+    expect(getBlock(30, 20, 30)).toBe(WATER);
+    expect(getBlock(1, 20, 30)).toBe(WATER);
+    expect(getBlock(30, 20, 1)).toBe(WATER);
+    expect(getBlock(15, 21, 15)).toBe(AIR);
+  });
+
+  it('flows downhill for 40+ blocks with no 10-block distance limit', () => {
+    const { sim, adapter, getBlock, place } = createWaterHarness();
+
+    // Staircase descending 40 steps from (0,50,0) to (40,10,0) with side walls
+    for (let i = 0; i <= 40; i++) {
+      const y = 50 - i;
+      place(i, y - 1, 0, STONE);
+      place(i, y, -1, STONE);
+      place(i, y, 1, STONE);
+      if (i > 0) {
+        place(i, y + 1, -1, STONE);
+        place(i, y + 1, 1, STONE);
+      }
+    }
+    place(-1, 50, 0, STONE);
+    // Catch basin at bottom (40,10,0)
+    place(41, 10, 0, STONE);
+
+    place(0, 50, 0, WATER_SOURCE);
+    for (let t = 0; t < 120; t++) {
+      sim.step(adapter, 24, 16);
+    }
+
+    expect(getBlock(40, 10, 0)).toBe(WATER);
+  });
+
+  it('stops flowing at WATER_FLOOR_Y (-2000)', () => {
+    const { sim, adapter, getBlock, place } = createWaterHarness();
+
+    place(0, WATER_FLOOR_Y + 5, 0, WATER_SOURCE);
+    for (let t = 0; t < 20; t++) {
+      sim.step(adapter, 24, 16);
+    }
+
+    expect(getBlock(0, WATER_FLOOR_Y + 1, 0)).toBe(WATER);
+    expect(getBlock(0, WATER_FLOOR_Y, 0)).toBe(AIR);
+    expect(getBlock(0, WATER_FLOOR_Y - 1, 0)).toBe(AIR);
   });
 
   it('drains all dependent water when WATER_SOURCE is removed while preserving natural water', () => {
@@ -134,6 +111,7 @@ describe('Shared WaterSimulator & Migrations', () => {
       place(x, 20, 1, STONE);
     }
     place(-1, 20, 0, STONE);
+    place(6, 20, 0, STONE);
 
     place(0, 20, 0, WATER_SOURCE);
     for (let i = 0; i < 8; i++) sim.step(adapter, 24, 16);

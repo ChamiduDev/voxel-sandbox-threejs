@@ -39,6 +39,31 @@ export class SparseBlockStore {
     chunk.set(packed, type);
   }
 
+  delete(x: number, y: number, z: number): boolean {
+    const { key, packed } = this.coords(x, y, z);
+    const chunk = this.chunks.get(key);
+    if (!chunk || !chunk.has(packed)) return false;
+    chunk.delete(packed);
+    this.count--;
+    if (chunk.size === 0) this.chunks.delete(key);
+    return true;
+  }
+
+  *entries(): IterableIterator<[number, number, number, number]> {
+    for (const [key, chunk] of this.chunks.entries()) {
+      const [cx, cy, cz] = key.split(',').map(Number);
+      const baseX = cx * CHUNK_SIZE;
+      const baseY = cy * CHUNK_SIZE;
+      const baseZ = cz * CHUNK_SIZE;
+      for (const [packed, type] of chunk.entries()) {
+        const lx = packed & 15;
+        const lz = (packed >> 4) & 15;
+        const ly = (packed >> 8) & 15;
+        yield [baseX + lx, baseY + ly, baseZ + lz, type];
+      }
+    }
+  }
+
   clear(): void {
     this.chunks.clear();
     this.count = 0;

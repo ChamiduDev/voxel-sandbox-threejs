@@ -34,7 +34,20 @@ export class ProgrammableBlockUI {
             <span>Gate Logic</span>
             <select id="prog-gate" class="mc-select">
               <option value="OR">Repeater / Pass (OR)</option>
+              <option value="AND">All Inputs (AND)</option>
               <option value="NOT">Inverter (NOT)</option>
+              <option value="XOR">Toggle / Odd (XOR)</option>
+            </select>
+          </label>
+          <label class="prog-field" id="prog-dir-wrap" style="display:none;">
+            <span>Output Direction</span>
+            <select id="prog-outdir" class="mc-select">
+              <option value="+x">+X (East)</option>
+              <option value="-x">-X (West)</option>
+              <option value="+z">+Z (South)</option>
+              <option value="-z">-Z (North)</option>
+              <option value="+y">+Y (Up)</option>
+              <option value="-y">-Y (Down)</option>
             </select>
           </label>
           <label class="prog-field">
@@ -54,6 +67,8 @@ export class ProgrammableBlockUI {
     this.intervalWrap = this.overlay.querySelector('#prog-interval-wrap');
     this.gateEl = this.overlay.querySelector('#prog-gate');
     this.gateWrap = this.overlay.querySelector('#prog-gate-wrap');
+    this.outDirEl = this.overlay.querySelector('#prog-outdir');
+    this.dirWrap = this.overlay.querySelector('#prog-dir-wrap');
     this.toggleOutBtn = this.overlay.querySelector('#prog-toggle-out');
     this.coordsEl = this.overlay.querySelector('#prog-coords');
     this.outputOn = false;
@@ -75,6 +90,7 @@ export class ProgrammableBlockUI {
     const mode = this.modeEl.value;
     this.intervalWrap.style.display = mode === 'clock' ? 'flex' : 'none';
     this.gateWrap.style.display = mode === 'gate' ? 'flex' : 'none';
+    this.dirWrap.style.display = mode === 'gate' ? 'flex' : 'none';
   }
 
   open(x, y, z) {
@@ -89,6 +105,7 @@ export class ProgrammableBlockUI {
     this.modeEl.value = existing.mode || 'clock';
     this.intervalEl.value = String(existing.intervalMs || 1000);
     this.gateEl.value = existing.gateType || 'OR';
+    this.outDirEl.value = existing.outDir || '+x';
     this.outputOn = Boolean(existing.outputOn);
     this.toggleOutBtn.textContent = this.outputOn ? 'ON (POWERED)' : 'OFF';
     this.coordsEl.textContent = `Block @ ${x}, ${y}, ${z}`;
@@ -113,7 +130,8 @@ export class ProgrammableBlockUI {
       gateType: this.gateEl.value,
       actionType: 'redstone',
       timerAccum: 0,
-      outputOn: this.outputOn
+      outputOn: this.outputOn,
+      outDir: this.outDirEl.value || '+x'
     };
     this.world.programmableConfigs.set(key, cfg);
     this.world.updateRedstoneNetwork(x, y, z);

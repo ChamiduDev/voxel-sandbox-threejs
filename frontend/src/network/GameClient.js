@@ -428,6 +428,7 @@ export class GameClient {
     ws.addEventListener('open', () => {
       if (this.ws !== ws) return;
       this.connected = true;
+      if (this.world) this.world.serverAuthoritative = true;
       this.reconnectAttempts = 0;
       this.lastMessageAt = performance.now();
       this.awaitingPong = false;
@@ -437,6 +438,7 @@ export class GameClient {
     ws.addEventListener('close', (ev) => {
       if (this.ws !== ws) return;
       this.connected = false;
+      if (this.world) this.world.serverAuthoritative = false;
       this.ws = null;
       this.clearRemotePlayers();
       if (ev.code === 4008 && this.onServerPaused) {
@@ -681,7 +683,7 @@ export class GameClient {
     if (msg.type === 'block_revert') {
       this.applyingRemote = true;
       try {
-        this.world.setBlock(msg.x, msg.y, msg.z, msg.blockType, true);
+        this.world.setBlock(msg.x, msg.y, msg.z, msg.blockType, false);
       } finally {
         this.applyingRemote = false;
       }
@@ -693,7 +695,24 @@ export class GameClient {
       if (msg.environment) {
         this.applyRemoteEnvironment(msg.environment);
       }
-      // Apply radius-filtered block changes from other players
+      // Apply wireAxisChanges BEFORE blockChanges so newly placed/updated wires render with their synced orientation
+      if (Array.isArray(msg.wireAxisChanges) && msg.wireAxisChanges.length > 0 && this.world?.wireAxes) {
+        for (const wa of msg.wireAxisChanges) {
+          const key = `${wa.x},${wa.y},${wa.z}`;
+          if (wa.removed) {
+            this.world.wireAxes.delete(key);
+          } else {
+            this.world.wireAxes.set(key, wa.axis);
+          }
+          if (this.world.streamingMode) {
+            const cKey = `${Math.floor(wa.x / 16)},${Math.floor(wa.y / 16)},${Math.floor(wa.z / 16)}`;
+            this.world.dirtyChunks?.add(cKey);
+          } else {
+            this.world.markDirty?.(wa.x >> 4, wa.z >> 4);
+          }
+        }
+      }
+      // Apply radius-filtered block changes from other players (and system redstone/water updates)
       if (Array.isArray(msg.blockChanges)) {
         this.applyingRemote = true;
         try {
@@ -815,19 +834,6 @@ export class GameClient {
       if (Array.isArray(msg.explosions) && msg.explosions.length > 0 && this.world?.triggerExplosionEffects) {
         for (const ex of msg.explosions) {
           this.world.triggerExplosionEffects(ex.x, ex.y, ex.z, ex.radius || 3.5);
-        }
-      }
-
-      if (Array.isArray(msg.wireAxisChanges) && msg.wireAxisChanges.length > 0 && this.world?.wireAxes) {
-        for (const wa of msg.wireAxisChanges) {
-          this.world.wireAxes.set(`${wa.x},${wa.y},${wa.z}`, wa.axis);
-          if (this.world.streamingMode) {
-            const cKey = `${Math.floor(wa.x / 16)},${Math.floor(wa.y / 16)},${Math.floor(wa.z / 16)}`;
-            const chunk = this.world.streamingChunks?.get(cKey);
-            if (chunk) this.world.buildChunkMesh(chunk);
-          } else {
-            this.world.markDirty?.(wa.x >> 4, wa.z >> 4);
-          }
         }
       }
 
@@ -1322,7 +1328,14 @@ export class GameClient {
 
   sendBlockChange(x, y, z, blockType) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ type: 'block_change', x, y, z, blockType }));
+    const payload = { type: 'block_change', x, y, z, blockType };
+    if (blockType === 44 || blockType === 45) {
+      payload.wireMode = this.world?.wireAxes?.get(`${x},${y},${z}`) || this.world?.lastWireAxis || 'x';
+    } else if (blockType === 50) {
+      const cfg = this.world?.programmableConfigs?.get(`${x},${y},${z}`);
+      payload.gateDir = cfg?.outDir || '+x';
+    }
+    this.ws.send(JSON.stringify(payload));
   }
 
   sendDoorLock(x, y, z, locked) {

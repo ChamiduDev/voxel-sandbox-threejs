@@ -1191,6 +1191,33 @@ export class BlockInteraction {
       return;
     }
 
+    if (selected === PROGRAMMABLE_BLOCK) {
+      this.player.getLookDir(this._dir);
+      const dx = this._dir.x;
+      const dy = this._dir.y;
+      const dz = this._dir.z;
+      let outDir = '+x';
+      if (Math.abs(dy) > 0.7) {
+        outDir = dy > 0 ? '+y' : '-y';
+      } else if (Math.abs(dx) >= Math.abs(dz)) {
+        outDir = dx >= 0 ? '+x' : '-x';
+      } else {
+        outDir = dz >= 0 ? '+z' : '-z';
+      }
+      this.world.programmableConfigs.set(`${px},${py},${pz}`, {
+        x: px,
+        y: py,
+        z: pz,
+        mode: 'clock',
+        intervalMs: 1000,
+        gateType: 'OR',
+        actionType: 'redstone',
+        timerAccum: 0,
+        outputOn: false,
+        outDir
+      });
+    }
+
     if (this.world.setBlock(px, py, pz, selected)) {
       this.hud.addItem(selected, -1);
       this.player.swing();

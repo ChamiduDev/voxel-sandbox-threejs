@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "migrate:water": "node dist/scripts/migrateWaterSources.js",
-    "migrate:remove-water": "node dist/scripts/removeCustomWater.js"
+    "migrate:remove-water": "node dist/scripts/removeCustomWater.js",
+    "bake:water": "node dist/scripts/bakeWater.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

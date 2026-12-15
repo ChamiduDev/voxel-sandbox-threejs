@@ -65,5 +65,22 @@ export function getSeededWaterSourcesInChunk(
   cy: number,
   cz: number
 ): Array<[number, number, number]>;
+export function getLegacySeededWaterSourcesInChunk(
+  seed: number,
+  cx: number,
+  cy: number,
+  cz: number
+): Array<[number, number, number]>;
+export function solvePondBasin(
+  px: number,
+  pz: number,
+  heightFn: (x: number, z: number) => number,
+  maxCells?: number
+): { waterTop: number; cells: Map<string, number> } | null;
+export function getSolvedPondForCell(
+  seed: number,
+  cellX: number,
+  cellZ: number
+): { waterTop: number; cells: Map<string, number> } | null;
 export function cubicChunkIndex(lx: number, ly: number, lz: number): number;
 export function generateCubicChunk(seed: number, cx: number, cy: number, cz: number): Uint8Array;

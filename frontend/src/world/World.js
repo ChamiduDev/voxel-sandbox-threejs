@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TILES, ATLAS_GRID, createBlockAtlas, mulberry32 } from './Textures.js';
 import { GrassBlades } from './GrassBlades.js';
 import { StylizedWater } from './WaterMaterial.js';
-import { generateCubicChunk } from '../../../engine/src/world/TerrainGenerator.js';
+import { generateCubicChunk, solvePondBasin } from '../../../engine/src/world/TerrainGenerator.js';
 import {
   isCross2WireMode,
   isSuperCrossWireMode,
@@ -270,6 +270,7 @@ export class World {
     this.chunksX = this.worldSize / CHUNK_SIZE;
     this.chunksZ = this.worldSize / CHUNK_SIZE;
     this.streamingMode = false;
+    this.serverAuthoritative = false;
     this.streamingChunks = new Map();
     this.chunks = [];
     this.dirtyChunks = new Set();
@@ -523,7 +524,9 @@ export class World {
       if (recordMod && !this.circuitSimulator.isUpdating && !this._suppressCircuitSideEffects) {
         if (type === REDSTONE_WIRE) {
           this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
-          if (this.onWireAxisChange) this.onWireAxisChange(x, y, z, this.lastWireAxis);
+          if (!this.serverAuthoritative && this.onWireAxisChange) {
+            this.onWireAxisChange(x, y, z, this.lastWireAxis);
+          }
         } else if (type === AIR) {
           this.wireAxes.delete(`${x},${y},${z}`);
           this.blockColors.delete(`${x},${y},${z}`);
@@ -558,7 +561,7 @@ export class World {
 
     // Trigger downhill water flow & redstone simulation in singleplayer
     this.syncLampVisual(x, y, z, type);
-    if (recordMod && !this.circuitSimulator.isUpdating && !this._suppressCircuitSideEffects) {
+    if (recordMod && !this.serverAuthoritative && !this.circuitSimulator.isUpdating && !this._suppressCircuitSideEffects) {
       if (type === REDSTONE_WIRE) {
         this.wireAxes.set(`${x},${y},${z}`, this.lastWireAxis);
       } else if (type === AIR) {
@@ -568,7 +571,7 @@ export class World {
       }
       this.triggerRedstoneAround(x, y, z, type);
     }
-    if (recordMod && !this.streamingMode) {
+    if (recordMod && !this.serverAuthoritative && !this.streamingMode) {
       this.waterSimulator.onBlockChanged(this.getWaterAdapter(), x, y, z, type);
     }
     return true;
@@ -591,24 +594,8 @@ export class World {
     this.waterSimulator.enqueueFlow(startX, startY, startZ, 0);
   }
 
-  triggerRedstoneAround(x, y, z, type) {
-    if (isRedstoneConductive(type)) {
-      this.updateRedstoneNetwork(x, y, z);
-      return;
-    }
-    if (type === AIR) {
-      const nbs = [
-        [x + 1, y, z], [x - 1, y, z],
-        [x, y + 1, z], [x, y - 1, z],
-        [x, y, z + 1], [x, y, z - 1]
-      ];
-      for (const [nx, ny, nz] of nbs) {
-        if (isRedstoneConductive(this.getBlock(nx, ny, nz))) {
-          this.updateRedstoneNetwork(nx, ny, nz);
-          return;
-        }
-      }
-    }
+  triggerRedstoneAround(x, y, z, _type) {
+    this.updateRedstoneNetwork(x, y, z);
   }
 
   setWireAxis(x, y, z, axis) {
@@ -647,8 +634,8 @@ export class World {
   }
 
   updateRedstoneNetwork(startX, startY, startZ) {
-    if (this.streamingMode) return;
-    this.circuitSimulator.updateNetwork(this.getCircuitAdapter(), startX, startY, startZ);
+    if (this.serverAuthoritative || this.streamingMode) return;
+    this.circuitSimulator.updateAt(this.getCircuitAdapter(), startX, startY, startZ);
   }
 
   getLampColor(x, y, z) {
@@ -1066,13 +1053,13 @@ export class World {
       }
     }
 
-    /* ---------- Deterministic Highland Ponds & Waterfalls ---------- */
-    const WF_CELL = 16;
+    /* ---------- Deterministic Highland Ponds (Pre-filled, flat level) ---------- */
+    const WF_CELL = 24;
     for (let cz = 0; cz < WORLD_SIZE; cz += WF_CELL) {
       for (let cx = 0; cx < WORLD_SIZE; cx += WF_CELL) {
-        if (hash2(cx, cz, 8102 + s) >= 0.20) continue;
-        const px = cx + 4 + Math.floor(hash2(cx, cz, 8101 + s) * 8);
-        const pz = cz + 4 + Math.floor(hash2(cx, cz, 8104 + s) * 8);
+        if (hash2(cx, cz, 8102 + s) >= 0.18) continue;
+        const px = cx + 4 + Math.floor(hash2(cx, cz, 8101 + s) * (WF_CELL - 8));
+        const pz = cz + 4 + Math.floor(hash2(cx, cz, 8104 + s) * (WF_CELL - 8));
         if (px < 3 || pz < 3 || px >= WORLD_SIZE - 3 || pz >= WORLD_SIZE - 3) continue;
         const hCenter = heights[pz * WORLD_SIZE + px];
         if (hCenter < WATER_LEVEL + 2) continue;
@@ -1087,55 +1074,29 @@ export class World {
             const wz = pz + dz;
             if (wx < 1 || wz < 1 || wx >= WORLD_SIZE - 1 || wz >= WORLD_SIZE - 1) continue;
             const floorY = dx * dx + dz * dz <= (pondR * 0.5) * (pondR * 0.5) ? pondY - 2 : pondY - 1;
+            if (floorY < heights[wz * WORLD_SIZE + wx]) {
+              heights[wz * WORLD_SIZE + wx] = floorY;
+            }
             for (let y = floorY + 1; y <= WORLD_HEIGHT - 1; y++) {
-              const isFeed = wx === px && wz === pz && y === pondY;
-              this.setRaw(wx, y, wz, isFeed ? WATER_SOURCE : AIR);
-              if (isFeed) this.waterSimulator.enqueueFlow(wx, y, wz, 0);
+              this.setRaw(wx, y, wz, AIR);
             }
           }
         }
 
-        let fallX = 0, fallZ = 0, fallDropH = pondY, hasFall = false, dirX = 0, dirZ = 0;
-        for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          for (let step = 2; step <= 5; step++) {
-            const tx = px + ox * step;
-            const tz = pz + oz * step;
-            if (tx < 2 || tz < 2 || tx >= WORLD_SIZE - 2 || tz >= WORLD_SIZE - 2) continue;
-            const th = heights[tz * WORLD_SIZE + tx];
-            if (th <= pondY - 3 && th < fallDropH) {
-              hasFall = true;
-              fallDropH = th;
-              fallX = tx;
-              fallZ = tz;
-              dirX = ox;
-              dirZ = oz;
-            }
-          }
-        }
-
-        if (hasFall) {
-          let sx = px, sz = pz;
-          while (sx !== fallX || sz !== fallZ) {
-            if (sx !== px || sz !== pz) this.setRaw(sx, pondY, sz, AIR);
-            for (let y = pondY + 1; y < WORLD_HEIGHT; y++) this.setRaw(sx, y, sz, AIR);
-            sx += dirX;
-            sz += dirZ;
-          }
-          for (let y = fallDropH; y <= pondY; y++) {
-            this.setRaw(fallX, y, fallZ, AIR);
-          }
-          const poolY = Math.max(WATER_LEVEL, fallDropH);
-          for (let dz = -2; dz <= 2; dz++) {
-            for (let dx = -2; dx <= 2; dx++) {
-              if (dx * dx + dz * dz > 4.5) continue;
-              const wx = fallX + dx;
-              const wz = fallZ + dz;
-              if (wx < 1 || wz < 1 || wx >= WORLD_SIZE - 1 || wz >= WORLD_SIZE - 1) continue;
-              for (let y = poolY + 1; y < WORLD_HEIGHT; y++) {
-                if (this.getRaw(wx, y, wz) !== WATER && this.getRaw(wx, y, wz) !== WATER_SOURCE) {
-                  this.setRaw(wx, y, wz, AIR);
-                }
-              }
+        const solved = solvePondBasin(
+          px,
+          pz,
+          (wx, wz) => {
+            if (wx < 0 || wz < 0 || wx >= WORLD_SIZE || wz >= WORLD_SIZE) return -Infinity;
+            return heights[wz * WORLD_SIZE + wx];
+          },
+          512
+        );
+        if (solved) {
+          for (const [colKey, ch] of solved.cells.entries()) {
+            const [wx, wz] = colKey.split(',').map(Number);
+            for (let y = ch + 1; y <= Math.min(solved.waterTop, WORLD_HEIGHT - 1); y++) {
+              this.setRaw(wx, y, wz, WATER);
             }
           }
         }
@@ -1672,7 +1633,7 @@ export class World {
   update(dt = 0) {
     this.grassBlades.update(dt);
     this.stylizedWater.update(dt);
-    if (dt > 0 && !this.streamingMode && this.waterSimulator.hasPendingWork) {
+    if (dt > 0 && !this.serverAuthoritative && !this.streamingMode && this.waterSimulator.hasPendingWork) {
       this.waterTickAccum += dt;
       if (this.waterTickAccum >= 0.14) {
         this.waterTickAccum = 0;
@@ -1697,8 +1658,9 @@ export class World {
         }
       }
     }
-    if (dt > 0 && !this.streamingMode) {
+    if (dt > 0 && !this.serverAuthoritative && !this.streamingMode) {
       this.circuitSimulator.tickClocks(this.getCircuitAdapter(), dt);
+      this.circuitSimulator.tickGates(this.getCircuitAdapter());
     }
     // Regrow harvested berry bushes after their timer finishes
     if (dt > 0 && this.berryTimers.size > 0) {

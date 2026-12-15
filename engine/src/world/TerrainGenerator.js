@@ -218,7 +218,11 @@ function isTreeRootAt(seed, x, z) {
   return hash2(x, z, 1234 + seed) < chance;
 }
 
-export function getSeededWaterSourcesInChunk(seed, cx, cy, cz) {
+export function getSeededWaterSourcesInChunk(_seed, _cx, _cy, _cz) {
+  return [];
+}
+
+export function getLegacySeededWaterSourcesInChunk(seed, cx, cy, cz) {
   const s = seed | 0;
   const baseX = cx * CHUNK_SIZE;
   const baseY = cy * CHUNK_SIZE;
@@ -254,14 +258,14 @@ export function getSeededWaterSourcesInChunk(seed, cx, cy, cz) {
   return out;
 }
 
-function getPondWaterfallColumn(seed, wx, wz) {
-  const CELL = 24;
-  const cellX = Math.floor(wx / CELL);
-  const cellZ = Math.floor(wz / CELL);
-  if (hash2(cellX, cellZ, 8102 + seed) >= 0.14) return null;
+const POND_CELL = 24;
+const POND_CACHE_MAX = 4096;
+const pondCache = new Map();
 
-  const px = cellX * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8101 + seed) * 12);
-  const pz = cellZ * CELL + 6 + Math.floor(hash2(cellX, cellZ, 8104 + seed) * 12);
+function getPondSeed(seed, cellX, cellZ) {
+  if (hash2(cellX, cellZ, 8102 + seed) >= 0.14) return null;
+  const px = cellX * POND_CELL + 6 + Math.floor(hash2(cellX, cellZ, 8101 + seed) * 12);
+  const pz = cellZ * POND_CELL + 6 + Math.floor(hash2(cellX, cellZ, 8104 + seed) * 12);
   if (Math.abs(px - SPAWN_X) <= 8 && Math.abs(pz - SPAWN_Z) <= 8) return null;
 
   const biome = getBiomeAt(seed, px, pz);
@@ -272,79 +276,167 @@ function getPondWaterfallColumn(seed, wx, wz) {
 
   const pondY = hCenter - 1;
   const pondR = 2.1 + hash2(cellX, cellZ, 8103 + seed) * 1.6;
-  const dx = wx - px;
-  const dz = wz - pz;
+  return { px, pz, pondY, pondR };
+}
+
+function getPondCarveHeightForSeed(seed, pond, wx, wz) {
+  const rawH = getTerrainHeight(seed, wx, wz);
+  if (!pond) return rawH;
+  const dx = wx - pond.px;
+  const dz = wz - pond.pz;
   const distSq = dx * dx + dz * dz;
+  if (distSq <= pond.pondR * pond.pondR) {
+    const floorY = distSq <= (pond.pondR * 0.5) * (pond.pondR * 0.5) ? pond.pondY - 2 : pond.pondY - 1;
+    return Math.min(rawH, floorY);
+  }
+  return rawH;
+}
 
-  // Check if a cliff/slope drop exists nearby for a waterfall
-  let fallX = 0;
-  let fallZ = 0;
-  let fallDropH = pondY;
-  let hasFall = false;
-  let bestDirX = 0;
-  let bestDirZ = 0;
-  let bestDist = 0;
+/**
+ * Priority-flood lake solver on a 2D column heightmap.
+ * Returns { waterTop, cells: Map<"x,z", h> } or null if no contained basin exists.
+ */
+export function solvePondBasin(px, pz, heightFn, maxCells = 1024) {
+  // Binary min-heap of [h, x, z]
+  const heap = [];
+  const push = (h, x, z) => {
+    heap.push([h, x, z]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p][0] <= heap[i][0]) break;
+      const tmp = heap[p];
+      heap[p] = heap[i];
+      heap[i] = tmp;
+      i = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      const n = heap.length;
+      while (true) {
+        let s = i;
+        const l = i * 2 + 1;
+        const r = l + 1;
+        if (l < n && heap[l][0] < heap[s][0]) s = l;
+        if (r < n && heap[r][0] < heap[s][0]) s = r;
+        if (s === i) break;
+        const tmp = heap[i];
+        heap[i] = heap[s];
+        heap[s] = tmp;
+        i = s;
+      }
+    }
+    return top;
+  };
 
-  for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    for (let step = 2; step <= 5; step++) {
-      const tx = px + ox * step;
-      const tz = pz + oz * step;
-      const th = getTerrainHeight(seed, tx, tz);
-      if (th <= pondY - 3 && th < fallDropH) {
-        hasFall = true;
-        fallDropH = th;
-        fallX = tx;
-        fallZ = tz;
-        bestDirX = ox;
-        bestDirZ = oz;
-        bestDist = step;
+  const seen = new Set([`${px},${pz}`]);
+  const centerH = heightFn(px, pz);
+  push(centerH, px, pz);
+
+  let level = -Infinity;
+  const popped = [];
+  let hitCap = false;
+
+  while (heap.length > 0) {
+    if (popped.length >= maxCells) {
+      hitCap = true;
+      break;
+    }
+    const [h, x, z] = pop();
+    if (h < level) {
+      // Lower ground on the far side of the rim = spill point
+      break;
+    }
+    if (h > level) level = h;
+    popped.push([x, z, h]);
+
+    for (const [nx, nz] of [
+      [x + 1, z],
+      [x - 1, z],
+      [x, z + 1],
+      [x, z - 1]
+    ]) {
+      const nk = `${nx},${nz}`;
+      if (seen.has(nk)) continue;
+      seen.add(nk);
+      push(heightFn(nx, nz), nx, nz);
+    }
+  }
+
+  if (hitCap || popped.length === 0) return null;
+  const waterTop = level;
+  if (waterTop - centerH < 1) return null;
+
+  const cells = new Map();
+  for (const [cx, cz, ch] of popped) {
+    if (ch < waterTop) {
+      cells.set(`${cx},${cz}`, ch);
+    }
+  }
+  if (cells.size === 0) return null;
+  return { waterTop, cells };
+}
+
+export function getSolvedPondForCell(seed, cellX, cellZ) {
+  const s = seed | 0;
+  const key = `${s}:${cellX},${cellZ}`;
+  if (pondCache.has(key)) {
+    const val = pondCache.get(key);
+    pondCache.delete(key);
+    pondCache.set(key, val);
+    return val;
+  }
+
+  const pond = getPondSeed(s, cellX, cellZ);
+  let solved = null;
+  if (pond) {
+    solved = solvePondBasin(pond.px, pond.pz, (wx, wz) => getPondCarveHeightForSeed(s, pond, wx, wz), 1024);
+  }
+
+  if (pondCache.size >= POND_CACHE_MAX) {
+    const oldest = pondCache.keys().next().value;
+    if (oldest !== undefined) pondCache.delete(oldest);
+  }
+  pondCache.set(key, solved);
+  return solved;
+}
+
+function getPondWaterColumn(seed, wx, wz) {
+  const baseCellX = Math.floor(wx / POND_CELL);
+  const baseCellZ = Math.floor(wz / POND_CELL);
+  const colKey = `${wx},${wz}`;
+
+  let carveTo = Infinity;
+  let waterTop = -Infinity;
+
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const cx = baseCellX + dx;
+      const cz = baseCellZ + dz;
+      const pond = getPondSeed(seed, cx, cz);
+      if (pond) {
+        const pdx = wx - pond.px;
+        const pdz = wz - pond.pz;
+        const distSq = pdx * pdx + pdz * pdz;
+        if (distSq <= pond.pondR * pond.pondR) {
+          const floorY = distSq <= (pond.pondR * 0.5) * (pond.pondR * 0.5) ? pond.pondY - 2 : pond.pondY - 1;
+          if (floorY < carveTo) carveTo = floorY;
+        }
+      }
+      const solved = getSolvedPondForCell(seed, cx, cz);
+      if (solved && solved.cells.has(colKey)) {
+        if (solved.waterTop > waterTop) waterTop = solved.waterTop;
       }
     }
   }
 
-  // 1. Upper highland pond (carved basin with a single WATER_SOURCE feed block at center)
-  if (distSq <= pondR * pondR) {
-    const floorY = distSq <= (pondR * 0.5) * (pondR * 0.5) ? pondY - 2 : pondY - 1;
-    const isCenterFeed = wx === px && wz === pz;
-    return {
-      waterTop: isCenterFeed ? pondY : -Infinity,
-      waterBottom: isCenterFeed ? pondY : Infinity,
-      feedSource: isCenterFeed,
-      carveTo: floorY
-    };
-  }
-
-  if (hasFall) {
-    // 2. Spillway channel carved from pond to waterfall edge (no pre-filled water blocks)
-    if (bestDirX !== 0) {
-      const minX = Math.min(px, fallX);
-      const maxX = Math.max(px, fallX);
-      if (wz === pz && wx >= minX && wx < maxX) {
-        return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: pondY - 1 };
-      }
-    } else {
-      const minZ = Math.min(pz, fallZ);
-      const maxZ = Math.max(pz, fallZ);
-      if (wx === px && wz >= minZ && wz < maxZ) {
-        return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: pondY - 1 };
-      }
-    }
-
-    // 3. Carve waterfall plunge pool at base (no pre-filled water blocks)
-    if (wx === fallX && wz === fallZ) {
-      const poolFloor = Math.max(MIN_Y + 4, fallDropH - 1);
-      return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: poolFloor };
-    }
-
-    const pDistSq = (wx - fallX) * (wx - fallX) + (wz - fallZ) * (wz - fallZ);
-    if (pDistSq <= 4.5 && bestDist >= 2) {
-      const poolY = Math.max(WATER_LEVEL, fallDropH);
-      const poolFloor = poolY - 1;
-      return { waterTop: -Infinity, waterBottom: Infinity, feedSource: false, carveTo: poolFloor };
-    }
-  }
-
-  return null;
+  if (carveTo === Infinity && waterTop === -Infinity) return null;
+  return { carveTo, waterTop };
 }
 
 export function generateCubicChunk(seed, cx, cy, cz) {
@@ -372,8 +464,8 @@ export function generateCubicChunk(seed, cx, cy, cz) {
       const wz = baseZ + lz;
       const biome = getBiomeAt(s, wx, wz);
       const rawH = getTerrainHeight(s, wx, wz);
-      const wf = getPondWaterfallColumn(s, wx, wz);
-      const h = wf ? Math.min(rawH, wf.carveTo) : rawH;
+      const wf = getPondWaterColumn(s, wx, wz);
+      const h = wf && wf.carveTo < rawH ? wf.carveTo : rawH;
       const beach = h >= WATER_LEVEL - 2 && h <= WATER_LEVEL + 1 && biome !== 'canyon' && biome !== 'mountains';
 
       for (let ly = 0; ly < CHUNK_SIZE; ly++) {
@@ -381,8 +473,8 @@ export function generateCubicChunk(seed, cx, cy, cz) {
         if (wy < MIN_Y || wy >= MAX_Y) continue;
 
         let type = AIR;
-        if (wf && wy >= wf.waterBottom && wy <= wf.waterTop) {
-          type = wf.feedSource ? WATER_SOURCE : WATER;
+        if (wf && wy > h && wy <= wf.waterTop) {
+          type = WATER;
         } else if (wy <= h) {
           if (biome === 'mountains') {
             if (wy >= 95 && wy === h) type = SNOW;

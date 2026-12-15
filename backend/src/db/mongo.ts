@@ -31,7 +31,8 @@ export interface WorldDoc {
   beds?: BedTelepadRecord[];
   wireAxes?: Array<[string, string]>;
   blockColors?: Array<[string, number]>;
-  programmableBlocks?: Array<[string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean }]>;
+  programmableBlocks?: Array<[string, { x: number; y: number; z: number; mode: string; intervalMs: number; gateType: string; actionType: string; timerAccum: number; outputOn: boolean; outDir?: string }]>;
+  waterBakeVersion?: number;
   environment: EnvironmentState;
   updatedAt: Date;
 }

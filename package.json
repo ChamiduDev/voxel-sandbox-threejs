@@ -6,6 +6,7 @@
     "build": "npm --prefix backend run build && npm --prefix map-server run build && npm --prefix frontend run build",
     "start": "npm run build && node scripts/start-all.mjs",
     "test": "npm --prefix backend test && npm --prefix map-server test",
+    "bake:water": "npm --prefix backend run build && npm --prefix backend run bake:water",
     "install:all": "npm --prefix backend install && npm --prefix map-server install && npm --prefix frontend install"
   }
 }

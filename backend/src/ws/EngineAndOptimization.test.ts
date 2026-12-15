@@ -95,9 +95,13 @@ describe('Shared Engine & 90% Optimization Suite', () => {
 
     sim.ensureWildlifeNear(entities, player.x, player.y, player.z, false, [player]);
     expect(entities.size).toBeGreaterThan(0);
+    let nonFishCount = 0;
     for (const e of entities.values()) {
+      if (e.kind === 'fish') continue;
+      nonFishCount++;
       const dist = Math.hypot(e.x - player.x, e.z - player.z);
       expect(dist).toBeGreaterThanOrEqual(74);
     }
+    expect(nonFishCount).toBeGreaterThan(0);
   });
 });
