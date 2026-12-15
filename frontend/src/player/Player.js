@@ -24,6 +24,8 @@ export class Player {
 
     this.onGround = false;
     this.inWater = false;
+    this._flowCacheKey = '';
+    this._flowCacheVec = new THREE.Vector3();
     this.thirdPerson = false;
     this.godMode = false;
     this.immuneMode = false;
@@ -274,6 +276,95 @@ export class Player {
     return false;
   }
 
+  getWaterFlowVector() {
+    const bx = Math.floor(this.position.x);
+    const by = Math.floor(this.position.y + 0.6);
+    const bz = Math.floor(this.position.z);
+    const key = `${bx},${by},${bz}`;
+    if (this._flowCacheKey === key) {
+      return this._flowCacheVec;
+    }
+    this._flowCacheKey = key;
+
+    const isW = (t) => t === WATER || t === WATER_SOURCE;
+    const center = this.world.getBlock(bx, by, bz);
+    if (!isW(center)) {
+      return this._flowCacheVec.set(0, 0, 0);
+    }
+
+    let fx = 0;
+    let fy = 0;
+    let fz = 0;
+
+    const above = this.world.getBlock(bx, by + 1, bz);
+    const below = this.world.getBlock(bx, by - 1, bz);
+    if (isW(above) && (below === 0 || isW(below))) {
+      fy = -1.5;
+    }
+
+    // Small bounded BFS on the same Y level to detect upstream sources/waterfalls and downstream drops/open edges
+    const visited = new Set([`${bx},${bz}`]);
+    const queue = [[bx, bz, 0]];
+    let head = 0;
+    const MAX_SCAN = 64;
+    const MAX_DIST = 12;
+
+    while (head < queue.length && visited.size < MAX_SCAN) {
+      const [cx, cz, dist] = queue[head++];
+      const ct = this.world.getBlock(cx, by, cz);
+      const cAbove = this.world.getBlock(cx, by + 1, cz);
+      const cBelow = this.world.getBlock(cx, by - 1, cz);
+
+      if (dist > 0) {
+        const dx = cx - bx;
+        const dz = cz - bz;
+        const len = Math.hypot(dx, dz) || 1;
+        const w = 1 / (dist * len);
+
+        // Upstream: WATER_SOURCE or waterfall pouring down from above -> push player away
+        if (ct === WATER_SOURCE || isW(cAbove)) {
+          fx -= dx * w;
+          fz -= dz * w;
+        }
+        // Downstream drop: air below this water cell -> pull player toward it
+        if (cBelow === 0) {
+          fx += dx * w;
+          fz += dz * w;
+        }
+      }
+
+      if (dist >= MAX_DIST) continue;
+      for (const [nx, nz] of [[cx + 1, cz], [cx - 1, cz], [cx, cz + 1], [cx, cz - 1]]) {
+        const nk = `${nx},${nz}`;
+        if (visited.has(nk)) continue;
+        const nt = this.world.getBlock(nx, by, nz);
+        if (isW(nt)) {
+          visited.add(nk);
+          queue.push([nx, nz, dist + 1]);
+        } else if (nt === 0) {
+          // Open air edge at water level -> flowing edge, pull toward it
+          visited.add(nk);
+          const dx = nx - bx;
+          const dz = nz - bz;
+          const len = Math.hypot(dx, dz) || 1;
+          const w = 1 / ((dist + 1) * len);
+          fx += dx * w;
+          fz += dz * w;
+        }
+      }
+    }
+
+    const hLen = Math.hypot(fx, fz);
+    if (hLen > 0.05) {
+      fx /= hLen;
+      fz /= hLen;
+    } else {
+      fx = 0;
+      fz = 0;
+    }
+    return this._flowCacheVec.set(fx, fy, fz);
+  }
+
   moveAxis(axis, amount) {
     if (amount === 0) return;
     const steps = Math.ceil(Math.abs(amount) / 0.2);
@@ -389,8 +480,10 @@ export class Player {
       if (this.inWater) speed *= 0.62;
       if (!this.onGround && !this.inWater) speed *= 0.92;
 
-      const targetVX = mx * speed;
-      const targetVZ = mz * speed;
+      const flow = this.inWater ? this.getWaterFlowVector() : this._flowCacheVec.set(0, 0, 0);
+      const flowSpeed = 2.8;
+      const targetVX = mx * speed + flow.x * flowSpeed;
+      const targetVZ = mz * speed + flow.z * flowSpeed;
       const accel = this.onGround ? 22 : this.inWater ? 8 : 6;
       const k = Math.min(1, accel * dt);
 
@@ -400,7 +493,10 @@ export class Player {
       if (this.inWater) {
         this.velocity.y += 14 * dt;                       // buoyancy
         this.velocity.y -= 9 * dt;                        // gravity
-        this.velocity.y = Math.max(-3.2, Math.min(4.2, this.velocity.y));
+        if (flow.y < 0) {
+          this.velocity.y += flow.y * 8 * dt;             // waterfall downward current
+        }
+        this.velocity.y = Math.max(-4.5, Math.min(4.2, this.velocity.y));
         if (input.jump) {
           const headBlock = this.world.getBlock(
             Math.floor(this.position.x),

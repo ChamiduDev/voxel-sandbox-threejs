@@ -186,7 +186,7 @@ export class EntitySimulator {
       if (bp.ai.dayOnly && isNight) continue;
       if (bp.ai.nightOnly && !isNight) continue;
       if (bp.physics.locomotion === 'swim') {
-        if (this.ensureFishInContainedPools(entities, px, py, pz, bp.ai.spawnCap ?? 16)) {
+        if (this.ensureFishInWaterBodies(entities, px, py, pz, bp.ai.spawnCap ?? 16)) {
           spawnedAny = true;
         }
         continue;
@@ -213,12 +213,15 @@ export class EntitySimulator {
    * Returns its cells if it has >= 3 water cells, has no AIR floor leak, and is either
    * enclosed on all sides at `by` or is natural sea-level water (by <= WATER_LEVEL).
    */
-  private findContainedPool(bx: number, by: number, bz: number): Array<[number, number, number]> | null {
+  /**
+   * Finds a water body surface starting at (bx, by, bz) — works for all water bodies
+   * (lakes, oceans, highland ponds, rivers, and flowing streams) at any elevation.
+   */
+  private findWaterBody(bx: number, by: number, bz: number): Array<[number, number, number]> | null {
     if (!this.terrain.isWater(bx, by, bz)) return null;
     if (this.terrain.isWater(bx, by + 1, bz)) return null;
 
     const MAX_SCAN = 256;
-    const isNatural = by <= WATER_LEVEL;
     const visited = new Set<string>([`${bx},${bz}`]);
     const queue: Array<[number, number]> = [[bx, bz]];
     const cells: Array<[number, number, number]> = [];
@@ -226,10 +229,9 @@ export class EntitySimulator {
 
     while (head < queue.length) {
       if (visited.size > MAX_SCAN) {
-        return isNatural ? cells : null;
+        return cells;
       }
       const [cx, cz] = queue[head++];
-      if (this.terrain.getBlock(cx, by - 1, cz) === AIR) return null;
       if (this.terrain.isWater(cx, by + 1, cz)) continue;
       cells.push([cx, by, cz]);
 
@@ -244,17 +246,14 @@ export class EntitySimulator {
         if (this.terrain.isWater(nx, by, nz)) {
           visited.add(nk);
           queue.push([nx, nz]);
-        } else if (!isNatural && this.terrain.getBlock(nx, by, nz) === AIR) {
-          // Open edge above sea level -> flowing stream, not contained
-          return null;
         }
       }
     }
 
-    return cells.length >= 3 ? cells : null;
+    return cells.length >= 2 ? cells : null;
   }
 
-  private ensureFishInContainedPools(
+  private ensureFishInWaterBodies(
     entities: Map<string, SimEntity>,
     px: number,
     py: number,
@@ -289,7 +288,7 @@ export class EntitySimulator {
           if (checkedCells.has(ck)) continue;
           if (!this.terrain.isWater(x, y, z) || this.terrain.isWater(x, y + 1, z)) continue;
 
-          const pool = this.findContainedPool(x, y, z);
+          const pool = this.findWaterBody(x, y, z);
           if (!pool) continue;
 
           const poolKeySet = new Set<string>();

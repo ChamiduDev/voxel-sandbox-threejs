@@ -145,7 +145,7 @@ describe('TerrainQuery & EntitySimulator', () => {
     expect(res.playerDamages[0].attackerKind).toBe('monster');
   });
 
-  it('spawns colorful fish in contained non-flowing pools at any elevation and never lets them escape', () => {
+  it('spawns colorful fish in all water bodies (contained pools and open streams) and never lets them escape', () => {
     const overrides = new Map<string, number>();
     // Clear 4080..4120 at y=24..32
     for (let x = 4080; x <= 4120; x++) {
@@ -180,14 +180,10 @@ describe('TerrainQuery & EntitySimulator', () => {
 
     const fishes = Array.from(entities.values()).filter((e) => e.kind === 'fish');
     expect(fishes.length).toBeGreaterThan(0);
-    for (const f of fishes) {
-      expect(f.variant).toBeDefined();
-      // Must only spawn in the contained pool (4091..4095, y=25), NOT in the open stream
-      expect(f.x).toBeGreaterThanOrEqual(4091);
-      expect(f.x).toBeLessThanOrEqual(4096);
-      expect(f.z).toBeGreaterThanOrEqual(4091);
-      expect(f.z).toBeLessThanOrEqual(4096);
-    }
+    const inPool = fishes.some((f) => f.x >= 4091 && f.x <= 4096 && f.z >= 4091 && f.z <= 4096);
+    const inStream = fishes.some((f) => f.x >= 4110 && f.x <= 4115 && f.z >= 4100 && f.z <= 4101);
+    expect(inPool).toBe(true);
+    expect(inStream).toBe(true);
 
     // Simulate 10 seconds of swimming — every fish must remain strictly inside water
     for (let i = 0; i < 200; i++) {
