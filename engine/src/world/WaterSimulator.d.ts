@@ -19,8 +19,8 @@ export function isWaterPassable(type: number): boolean;
 export class WaterSimulator {
   readonly hasPendingWork: boolean;
   clear(): void;
-  enqueueFlow(x: number, y: number, z: number, dist?: number, sourceY?: number): void;
-  enqueueFlowCell(x: number, y: number, z: number, sourceY?: number): void;
+  enqueueFlow(x: number, y: number, z: number, dist?: number, sourceY?: number, rising?: boolean): void;
+  enqueueFlowCell(x: number, y: number, z: number, spread?: number, sourceY?: number, rising?: boolean): void;
   enqueueDrain(x: number, y: number, z: number): void;
   onBlockChanged(adapter: WaterAdapter, x: number, y: number, z: number, newType: number): void;
   step(adapter: WaterAdapter, maxFlowOps?: number, maxDrainOps?: number): void;

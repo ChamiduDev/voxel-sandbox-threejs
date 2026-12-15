@@ -34,17 +34,17 @@ export class WaterSimulator {
     this.drainJobs.length = 0;
   }
 
-  enqueueFlow(x, y, z, spread = 0, sourceY = y) {
-    this.enqueueFlowCell(x, y, z, spread, sourceY);
+  enqueueFlow(x, y, z, spread = 0, sourceY = y, rising = false) {
+    this.enqueueFlowCell(x, y, z, spread, sourceY, rising);
   }
 
-  enqueueFlowCell(x, y, z, spread = 0, sourceY = y) {
+  enqueueFlowCell(x, y, z, spread = 0, sourceY = y, rising = false) {
     if (y <= WATER_FLOOR_Y) return;
     if (sourceY - y >= MAX_VERTICAL_DROP) return;
     const key = `${x},${y},${z}`;
     if (this.flowSeen.has(key)) return;
     this.flowSeen.add(key);
-    this.flowQueue.push({ x, y, z, spread, sourceY });
+    this.flowQueue.push({ x, y, z, spread, sourceY, rising });
   }
 
   enqueueDrain(x, y, z) {
@@ -270,7 +270,7 @@ export class WaterSimulator {
             if (isWaterPassable(aboveType)) {
               adapter.setBlock(seedX, nextY, seedZ, WATER);
             }
-            this.enqueueFlowCell(seedX, nextY, seedZ, 0, nextSourceY);
+            this.enqueueFlowCell(seedX, nextY, seedZ, 0, nextSourceY, true);
           }
         }
       }
@@ -393,7 +393,8 @@ export class WaterSimulator {
       const belowIsWater = belowType === WATER || belowType === WATER_SOURCE;
 
       // Falling water column landing on water below lets the lower layer spread/fill
-      if (belowIsWater && b !== WATER_SOURCE) {
+      // (unless this cell was explicitly woken up by the lower basin finishing and rising)
+      if (belowIsWater && b !== WATER_SOURCE && !cell.rising) {
         flowOps++;
         continue;
       }

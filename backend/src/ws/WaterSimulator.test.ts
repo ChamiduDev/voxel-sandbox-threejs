@@ -204,4 +204,35 @@ describe('Shared WaterSimulator (Unlimited Downhill, Pond Basins, -2000 Floor)',
     expect(getBlock(4, 21, 4)).toBe(WATER);
     expect(getBlock(4, 22, 4)).toBe(AIR);
   });
+
+  it('fills a stepped depression with a deeper pit all the way up to the WATER_SOURCE y level', () => {
+    const { sim, adapter, getBlock, place } = createWaterHarness();
+
+    // Enclosed 6x6 area (interior x=1..6, z=1..6) with walls up to y=22
+    // Floor at y=20 for x=1..3, and deeper pit floor at y=19 for x=4..6
+    for (let x = 0; x <= 7; x++) {
+      for (let z = 0; z <= 7; z++) {
+        if (x === 0 || x === 7 || z === 0 || z === 7) {
+          place(x, 19, z, STONE);
+          place(x, 20, z, STONE);
+          place(x, 21, z, STONE);
+          place(x, 22, z, STONE);
+        } else if (x <= 3) {
+          place(x, 20, z, STONE);
+        } else {
+          place(x, 19, z, STONE);
+        }
+      }
+    }
+
+    // Source on ledge at y=22 -> pours to y=21 -> drops into pit y=20 -> must fill y=20, y=21, AND y=22!
+    place(1, 22, 1, WATER_SOURCE);
+    for (let i = 0; i < 60; i++) sim.step(adapter, 24, 16);
+
+    expect(getBlock(6, 20, 6)).toBe(WATER);
+    expect(getBlock(6, 21, 6)).toBe(WATER);
+    expect(getBlock(6, 22, 6)).toBe(WATER);
+    expect(getBlock(1, 22, 6)).toBe(WATER);
+    expect(getBlock(6, 23, 6)).toBe(AIR);
+  });
 });
