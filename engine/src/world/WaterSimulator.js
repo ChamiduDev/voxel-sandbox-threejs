@@ -243,7 +243,7 @@ export class WaterSimulator {
           this.basinJobs.shift();
           if (nextY <= nextSourceY && nextY <= adapter.maxY) {
             const aboveType = adapter.getBlock(sx, nextY, sz);
-            if (aboveType === AIR || aboveType === WATER || aboveType === WATER_SOURCE) {
+            if (aboveType === WATER || aboveType === WATER_SOURCE) {
               this._startBasinJob(sx, nextY, sz, nextSourceY);
             }
           }
@@ -359,6 +359,17 @@ export class WaterSimulator {
       if (this._canFlowDown(adapter, cell.x, cell.y, cell.z)) {
         adapter.setBlock(cell.x, cell.y - 1, cell.z, WATER);
         this.enqueueFlowCell(cell.x, cell.y - 1, cell.z, cell.sourceY);
+        flowOps++;
+        continue;
+      }
+
+      const belowType = adapter.getBlock(cell.x, cell.y - 1, cell.z);
+      const belowIsWater = belowType === WATER || belowType === WATER_SOURCE;
+
+      // If this water block is a falling column landing on water below (not a source itself),
+      // let the water layer below handle horizontal spreading/basin filling rather than
+      // building floating water bridges across the air above it.
+      if (belowIsWater && b !== WATER_SOURCE) {
         flowOps++;
         continue;
       }

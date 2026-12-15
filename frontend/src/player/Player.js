@@ -277,8 +277,12 @@ export class Player {
   }
 
   getWaterFlowVector() {
+    const isW = (t) => t === WATER || t === WATER_SOURCE;
     const bx = Math.floor(this.position.x);
-    const by = Math.floor(this.position.y + 0.6);
+    let by = Math.floor(this.position.y + 0.6);
+    if (!isW(this.world.getBlock(bx, by, Math.floor(this.position.z)))) {
+      by = Math.floor(this.position.y + 0.2);
+    }
     const bz = Math.floor(this.position.z);
     const key = `${bx},${by},${bz}`;
     if (this._flowCacheKey === key) {
@@ -286,7 +290,6 @@ export class Player {
     }
     this._flowCacheKey = key;
 
-    const isW = (t) => t === WATER || t === WATER_SOURCE;
     const center = this.world.getBlock(bx, by, bz);
     if (!isW(center)) {
       return this._flowCacheVec.set(0, 0, 0);
@@ -302,12 +305,12 @@ export class Player {
       fy = -1.5;
     }
 
-    // Small bounded BFS on the same Y level to detect upstream sources/waterfalls and downstream drops/open edges
+    // Bounded BFS on the same Y level to detect upstream sources/waterfalls and downstream drops/open edges
     const visited = new Set([`${bx},${bz}`]);
     const queue = [[bx, bz, 0]];
     let head = 0;
-    const MAX_SCAN = 64;
-    const MAX_DIST = 12;
+    const MAX_SCAN = 128;
+    const MAX_DIST = 24;
 
     while (head < queue.length && visited.size < MAX_SCAN) {
       const [cx, cz, dist] = queue[head++];
@@ -480,7 +483,7 @@ export class Player {
       if (this.inWater) speed *= 0.62;
       if (!this.onGround && !this.inWater) speed *= 0.92;
 
-      const flow = this.inWater ? this.getWaterFlowVector() : this._flowCacheVec.set(0, 0, 0);
+      const flow = this.getWaterFlowVector();
       const flowSpeed = 2.8;
       const targetVX = mx * speed + flow.x * flowSpeed;
       const targetVZ = mz * speed + flow.z * flowSpeed;

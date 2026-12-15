@@ -1282,12 +1282,11 @@ export class MobManager {
     );
   }
 
-  _findContainedPool(bx, by, bz) {
+  _findWaterBody(bx, by, bz) {
     if (!this._isWaterAt(bx, by, bz)) return null;
     if (this._isWaterAt(bx, by + 1, bz)) return null;
 
     const MAX_SCAN = 256;
-    const isNatural = by <= WATER_LEVEL;
     const visited = new Set([`${bx},${bz}`]);
     const queue = [[bx, bz]];
     const cells = [];
@@ -1295,10 +1294,9 @@ export class MobManager {
 
     while (head < queue.length) {
       if (visited.size > MAX_SCAN) {
-        return isNatural ? cells : null;
+        return cells;
       }
       const [cx, cz] = queue[head++];
-      if (this.world.getBlock(cx, by - 1, cz) === AIR) return null;
       if (this._isWaterAt(cx, by + 1, cz)) continue;
       cells.push([cx, by, cz]);
 
@@ -1313,13 +1311,11 @@ export class MobManager {
         if (this._isWaterAt(nx, by, nz)) {
           visited.add(nk);
           queue.push([nx, nz]);
-        } else if (!isNatural && this.world.getBlock(nx, by, nz) === AIR) {
-          return null;
         }
       }
     }
 
-    return cells.length >= 3 ? cells : null;
+    return cells.length >= 2 ? cells : null;
   }
 
   ensureFishInContainedPools(maxFish = 48) {
@@ -1346,7 +1342,7 @@ export class MobManager {
           if (checked.has(ck)) continue;
           if (!this._isWaterAt(x, y, z) || this._isWaterAt(x, y + 1, z)) continue;
 
-          const pool = this._findContainedPool(x, y, z);
+          const pool = this._findWaterBody(x, y, z);
           if (!pool) continue;
 
           const poolKeys = new Set();
