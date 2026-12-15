@@ -1,6 +1,7 @@
 import { AIR, BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, WATER, WATER_SOURCE } from './TerrainGenerator.js';
 
 export const WATER_FLOOR_Y = -2000;
+export const MAX_VERTICAL_DROP = 1000;
 export const DROP_SEARCH_RADIUS = 8;
 export const FLAT_FLOW_DIST = 7;
 export const BASIN_CAP = 200_000;
@@ -33,16 +34,17 @@ export class WaterSimulator {
     this.drainJobs.length = 0;
   }
 
-  enqueueFlow(x, y, z, spread = 0) {
-    this.enqueueFlowCell(x, y, z, spread);
+  enqueueFlow(x, y, z, spread = 0, sourceY = y) {
+    this.enqueueFlowCell(x, y, z, spread, sourceY);
   }
 
-  enqueueFlowCell(x, y, z, spread = 0) {
+  enqueueFlowCell(x, y, z, spread = 0, sourceY = y) {
     if (y <= WATER_FLOOR_Y) return;
+    if (sourceY - y >= MAX_VERTICAL_DROP) return;
     const key = `${x},${y},${z}`;
     if (this.flowSeen.has(key)) return;
     this.flowSeen.add(key);
-    this.flowQueue.push({ x, y, z, spread });
+    this.flowQueue.push({ x, y, z, spread, sourceY });
   }
 
   enqueueDrain(x, y, z) {
@@ -98,9 +100,11 @@ export class WaterSimulator {
     }
   }
 
-  _canFlowDown(adapter, x, y, z) {
+  _canFlowDown(adapter, x, y, z, sourceY = y) {
     const by = y - 1;
-    return by > WATER_FLOOR_Y && by >= adapter.minY && isWaterPassable(adapter.getBlock(x, by, z));
+    if (by <= WATER_FLOOR_Y || by < adapter.minY) return false;
+    if (sourceY - by >= MAX_VERTICAL_DROP) return false;
+    return isWaterPassable(adapter.getBlock(x, by, z));
   }
 
   /**
@@ -139,7 +143,7 @@ export class WaterSimulator {
     return Infinity;
   }
 
-  _spreadFlat(adapter, x, y, z, spread) {
+  _spreadFlat(adapter, x, y, z, spread, sourceY) {
     if (spread >= FLAT_FLOW_DIST) return;
     for (const [nx, nz] of [
       [x + 1, z],
@@ -150,16 +154,18 @@ export class WaterSimulator {
       const nt = adapter.getBlock(nx, y, nz);
       if (isWaterPassable(nt)) {
         adapter.setBlock(nx, y, nz, WATER);
-        this.enqueueFlowCell(nx, y, nz, spread + 1);
+        this.enqueueFlowCell(nx, y, nz, spread + 1, sourceY);
       }
     }
   }
 
-  _startBasinJob(startX, y, startZ, spread) {
-    if (y <= WATER_FLOOR_Y) return;
+  _startBasinJob(startX, y, startZ, spread, sourceY) {
+    if (y <= WATER_FLOOR_Y || y > sourceY) return;
+    if (sourceY - y >= MAX_VERTICAL_DROP) return;
     const startKey = `${startX},${startZ}`;
     for (const job of this.basinJobs) {
       if (job.y === y && job.visited.has(startKey)) {
+        if (sourceY > job.sourceY) job.sourceY = sourceY;
         return;
       }
     }
@@ -168,6 +174,7 @@ export class WaterSimulator {
       startZ,
       y,
       spread,
+      sourceY,
       visited: new Set([startKey]),
       queue: [[startX, startZ]],
       head: 0,
@@ -201,7 +208,7 @@ export class WaterSimulator {
             job.airCells.push([cx, job.y, cz]);
           }
 
-          if (this._canFlowDown(adapter, cx, job.y, cz)) {
+          if (this._canFlowDown(adapter, cx, job.y, cz, job.sourceY)) {
             job.aborted = true;
             break;
           }
@@ -224,7 +231,7 @@ export class WaterSimulator {
 
         if (job.aborted) {
           // Not a closed basin -> fall back to natural bounded flat spread from the origin cell
-          this._spreadFlat(adapter, job.startX, job.y, job.startZ, job.spread);
+          this._spreadFlat(adapter, job.startX, job.y, job.startZ, job.spread, job.sourceY);
           this.basinJobs.shift();
           continue;
         }
@@ -243,14 +250,27 @@ export class WaterSimulator {
         }
         if (job.flushIdx >= job.airCells.length) {
           const nextY = job.y + 1;
-          const sx = job.startX;
-          const sz = job.startZ;
-          this.basinJobs.shift();
-          if (nextY <= adapter.maxY) {
-            const aboveType = adapter.getBlock(sx, nextY, sz);
-            if (aboveType === WATER || aboveType === WATER_SOURCE) {
-              this.enqueueFlowCell(sx, nextY, sz, 0);
+          const nextSourceY = job.sourceY;
+          let seedX = job.startX;
+          let seedZ = job.startZ;
+          if (nextY <= nextSourceY && nextY <= adapter.maxY && nextSourceY - nextY < MAX_VERTICAL_DROP) {
+            for (const key of job.visited) {
+              const [vx, vz] = key.split(',').map(Number);
+              const t = adapter.getBlock(vx, nextY, vz);
+              if (t === WATER || t === WATER_SOURCE) {
+                seedX = vx;
+                seedZ = vz;
+                break;
+              }
             }
+          }
+          this.basinJobs.shift();
+          if (nextY <= nextSourceY && nextY <= adapter.maxY && nextSourceY - nextY < MAX_VERTICAL_DROP) {
+            const aboveType = adapter.getBlock(seedX, nextY, seedZ);
+            if (isWaterPassable(aboveType)) {
+              adapter.setBlock(seedX, nextY, seedZ, WATER);
+            }
+            this.enqueueFlowCell(seedX, nextY, seedZ, 0, nextSourceY);
           }
         }
       }
@@ -356,14 +376,15 @@ export class WaterSimulator {
       const cell = this.flowQueue.shift();
       this.flowSeen.delete(`${cell.x},${cell.y},${cell.z}`);
       if (cell.y <= WATER_FLOOR_Y || cell.y < adapter.minY) continue;
+      if (cell.sourceY - cell.y >= MAX_VERTICAL_DROP) continue;
 
       const b = adapter.getBlock(cell.x, cell.y, cell.z);
       if (b !== WATER && b !== WATER_SOURCE) continue;
 
       // 1. Always fall straight down if passable below (resets horizontal spread distance)
-      if (this._canFlowDown(adapter, cell.x, cell.y, cell.z)) {
+      if (this._canFlowDown(adapter, cell.x, cell.y, cell.z, cell.sourceY)) {
         adapter.setBlock(cell.x, cell.y - 1, cell.z, WATER);
-        this.enqueueFlowCell(cell.x, cell.y - 1, cell.z, 0);
+        this.enqueueFlowCell(cell.x, cell.y - 1, cell.z, 0, cell.sourceY);
         flowOps++;
         continue;
       }
@@ -404,7 +425,7 @@ export class WaterSimulator {
           const [nx, nz] = dirs[i];
           if (isWaterPassable(adapter.getBlock(nx, cell.y, nz))) {
             adapter.setBlock(nx, cell.y, nz, WATER);
-            this.enqueueFlowCell(nx, cell.y, nz, cell.spread + 1);
+            this.enqueueFlowCell(nx, cell.y, nz, cell.spread + 1, cell.sourceY);
           }
         }
         flowOps++;
@@ -412,7 +433,7 @@ export class WaterSimulator {
       }
 
       // 3. No drop nearby: check if enclosed basin; if not, _stepBasinJobs falls back to _spreadFlat
-      this._startBasinJob(cell.x, cell.y, cell.z, cell.spread);
+      this._startBasinJob(cell.x, cell.y, cell.z, cell.spread, cell.sourceY);
       flowOps++;
     }
 

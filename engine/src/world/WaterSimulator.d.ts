@@ -1,4 +1,5 @@
 export const WATER_FLOOR_Y: number;
+export const MAX_VERTICAL_DROP: number;
 export const DROP_SEARCH_RADIUS: number;
 export const FLAT_FLOW_DIST: number;
 export const BASIN_CAP: number;
