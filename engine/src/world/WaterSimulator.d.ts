@@ -1,5 +1,6 @@
 export const WATER_FLOOR_Y: number;
 export const DROP_SEARCH_RADIUS: number;
+export const FLAT_FLOW_DIST: number;
 export const BASIN_CAP: number;
 export const DRAIN_SCAN_CAP: number;
 
@@ -12,6 +13,7 @@ export interface WaterAdapter {
 }
 
 export function isWaterBlock(type: number): boolean;
+export function isWaterPassable(type: number): boolean;
 
 export class WaterSimulator {
   readonly hasPendingWork: boolean;

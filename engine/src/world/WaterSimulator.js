@@ -2,6 +2,7 @@ import { AIR, BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, WATER, WATER_SOURCE } from './T
 
 export const WATER_FLOOR_Y = -2000;
 export const DROP_SEARCH_RADIUS = 8;
+export const FLAT_FLOW_DIST = 7;
 export const BASIN_CAP = 200_000;
 export const DRAIN_SCAN_CAP = 50_000;
 
@@ -32,16 +33,16 @@ export class WaterSimulator {
     this.drainJobs.length = 0;
   }
 
-  enqueueFlow(x, y, z, _dist = 0, sourceY = y) {
-    this.enqueueFlowCell(x, y, z, sourceY);
+  enqueueFlow(x, y, z, spread = 0) {
+    this.enqueueFlowCell(x, y, z, spread);
   }
 
-  enqueueFlowCell(x, y, z, sourceY = y) {
+  enqueueFlowCell(x, y, z, spread = 0) {
     if (y <= WATER_FLOOR_Y) return;
     const key = `${x},${y},${z}`;
     if (this.flowSeen.has(key)) return;
     this.flowSeen.add(key);
-    this.flowQueue.push({ x, y, z, sourceY });
+    this.flowQueue.push({ x, y, z, spread });
   }
 
   enqueueDrain(x, y, z) {
@@ -53,7 +54,7 @@ export class WaterSimulator {
 
   onBlockChanged(adapter, x, y, z, newType) {
     if (newType === WATER_SOURCE) {
-      this.enqueueFlowCell(x, y, z, y);
+      this.enqueueFlowCell(x, y, z, 0);
       return;
     }
 
@@ -70,12 +71,10 @@ export class WaterSimulator {
         if (ny <= WATER_FLOOR_Y) continue;
         const nb = adapter.getBlock(nx, ny, nz);
         if (nb === WATER_SOURCE) {
-          this.enqueueFlowCell(nx, ny, nz, ny);
+          this.enqueueFlowCell(nx, ny, nz, 0);
         } else if (nb === WATER) {
-          if (adapter.isNaturalWater?.(nx, ny, nz)) {
-            this.enqueueFlowCell(nx, ny, nz, ny);
-          } else {
-            this.enqueueFlowCell(nx, ny, nz, ny);
+          this.enqueueFlowCell(nx, ny, nz, 0);
+          if (!adapter.isNaturalWater?.(nx, ny, nz)) {
             this.enqueueDrain(nx, ny, nz);
           }
         }
@@ -105,14 +104,14 @@ export class WaterSimulator {
   }
 
   /**
-   * BFS on the same Y over AIR cells (with solid/water floor) up to DROP_SEARCH_RADIUS
-   * looking for a cell whose block below is AIR. Returns shortest path [[x,y,z], ...] or null.
+   * Finds the shortest distance (<= DROP_SEARCH_RADIUS) from (startX, y, startZ)
+   * to any cell that can flow down (AIR/passable below).
    */
-  _findDropPath(adapter, startX, y, startZ) {
-    if (y - 1 <= WATER_FLOOR_Y || y - 1 < adapter.minY) return null;
+  _distanceToDrop(adapter, startX, y, startZ) {
+    if (y - 1 <= WATER_FLOOR_Y || y - 1 < adapter.minY) return Infinity;
+    if (this._canFlowDown(adapter, startX, y, startZ)) return 0;
 
     const visited = new Set([`${startX},${startZ}`]);
-    const parent = new Map();
     const queue = [[startX, startZ, 0]];
     let head = 0;
 
@@ -131,34 +130,36 @@ export class WaterSimulator {
         const nt = adapter.getBlock(nx, y, nz);
         if (!isWaterPassable(nt) && nt !== WATER) continue;
         visited.add(nk);
-        parent.set(nk, `${cx},${cz}`);
-
-        if (isWaterPassable(nt) && this._canFlowDown(adapter, nx, y, nz)) {
-          // Reconstruct shortest path from start to [nx, nz]
-          const path = [];
-          let cur = nk;
-          const startKey = `${startX},${startZ}`;
-          while (cur && cur !== startKey) {
-            const [px, pz] = cur.split(',').map(Number);
-            path.push([px, y, pz]);
-            cur = parent.get(cur);
-          }
-          path.reverse();
-          return path;
+        if (this._canFlowDown(adapter, nx, y, nz)) {
+          return dist + 1;
         }
         queue.push([nx, nz, dist + 1]);
       }
     }
-    return null;
+    return Infinity;
   }
 
-  _startBasinJob(startX, y, startZ, sourceY) {
-    if (y <= WATER_FLOOR_Y || y > sourceY) return;
-    // Avoid duplicate active job at same Y & start cell
+  _spreadFlat(adapter, x, y, z, spread) {
+    if (spread >= FLAT_FLOW_DIST) return;
+    for (const [nx, nz] of [
+      [x + 1, z],
+      [x - 1, z],
+      [x, z + 1],
+      [x, z - 1]
+    ]) {
+      const nt = adapter.getBlock(nx, y, nz);
+      if (isWaterPassable(nt)) {
+        adapter.setBlock(nx, y, nz, WATER);
+        this.enqueueFlowCell(nx, y, nz, spread + 1);
+      }
+    }
+  }
+
+  _startBasinJob(startX, y, startZ, spread) {
+    if (y <= WATER_FLOOR_Y) return;
     const startKey = `${startX},${startZ}`;
     for (const job of this.basinJobs) {
       if (job.y === y && job.visited.has(startKey)) {
-        if (sourceY > job.sourceY) job.sourceY = sourceY;
         return;
       }
     }
@@ -166,7 +167,7 @@ export class WaterSimulator {
       startX,
       startZ,
       y,
-      sourceY,
+      spread,
       visited: new Set([startKey]),
       queue: [[startX, startZ]],
       head: 0,
@@ -202,7 +203,6 @@ export class WaterSimulator {
 
           if (this._canFlowDown(adapter, cx, job.y, cz)) {
             job.aborted = true;
-            this.enqueueFlowCell(cx, job.y, cz, job.sourceY);
             break;
           }
 
@@ -223,6 +223,8 @@ export class WaterSimulator {
         }
 
         if (job.aborted) {
+          // Not a closed basin -> fall back to natural bounded flat spread from the origin cell
+          this._spreadFlat(adapter, job.startX, job.y, job.startZ, job.spread);
           this.basinJobs.shift();
           continue;
         }
@@ -241,14 +243,13 @@ export class WaterSimulator {
         }
         if (job.flushIdx >= job.airCells.length) {
           const nextY = job.y + 1;
-          const nextSourceY = job.sourceY;
           const sx = job.startX;
           const sz = job.startZ;
           this.basinJobs.shift();
-          if (nextY <= nextSourceY && nextY <= adapter.maxY) {
+          if (nextY <= adapter.maxY) {
             const aboveType = adapter.getBlock(sx, nextY, sz);
             if (aboveType === WATER || aboveType === WATER_SOURCE) {
-              this._startBasinJob(sx, nextY, sz, nextSourceY);
+              this.enqueueFlowCell(sx, nextY, sz, 0);
             }
           }
         }
@@ -321,11 +322,10 @@ export class WaterSimulator {
         }
 
         if (job.head >= job.queue.length) {
-          // Top-down drain order
           job.cells.sort((a, b) => b[1] - a[1]);
           job.draining = true;
         } else {
-          break; // Wait for next tick to finish scanning
+          break;
         }
       }
 
@@ -360,9 +360,10 @@ export class WaterSimulator {
       const b = adapter.getBlock(cell.x, cell.y, cell.z);
       if (b !== WATER && b !== WATER_SOURCE) continue;
 
+      // 1. Always fall straight down if passable below (resets horizontal spread distance)
       if (this._canFlowDown(adapter, cell.x, cell.y, cell.z)) {
         adapter.setBlock(cell.x, cell.y - 1, cell.z, WATER);
-        this.enqueueFlowCell(cell.x, cell.y - 1, cell.z, cell.sourceY);
+        this.enqueueFlowCell(cell.x, cell.y - 1, cell.z, 0);
         flowOps++;
         continue;
       }
@@ -370,29 +371,48 @@ export class WaterSimulator {
       const belowType = adapter.getBlock(cell.x, cell.y - 1, cell.z);
       const belowIsWater = belowType === WATER || belowType === WATER_SOURCE;
 
-      // If this water block is a falling column landing on water below (not a source itself),
-      // let the water layer below handle horizontal spreading/basin filling rather than
-      // building floating water bridges across the air above it.
+      // Falling water column landing on water below lets the lower layer spread/fill
       if (belowIsWater && b !== WATER_SOURCE) {
         flowOps++;
         continue;
       }
 
-      const dropPath = this._findDropPath(adapter, cell.x, cell.y, cell.z);
-      if (dropPath && dropPath.length > 0) {
-        for (const [px, py, pz] of dropPath) {
-          if (isWaterPassable(adapter.getBlock(px, py, pz))) {
-            adapter.setBlock(px, py, pz, WATER);
+      // 2. On solid floor (or WATER_SOURCE): check for downhill drop within DROP_SEARCH_RADIUS
+      const dirs = [
+        [cell.x + 1, cell.z],
+        [cell.x - 1, cell.z],
+        [cell.x, cell.z + 1],
+        [cell.x, cell.z - 1]
+      ];
+      let minDropDist = Infinity;
+      const dropDists = [];
+
+      for (const [nx, nz] of dirs) {
+        const nt = adapter.getBlock(nx, cell.y, nz);
+        if (!isWaterPassable(nt) && nt !== WATER) {
+          dropDists.push(Infinity);
+          continue;
+        }
+        const d = this._distanceToDrop(adapter, nx, cell.y, nz);
+        dropDists.push(d);
+        if (d < minDropDist) minDropDist = d;
+      }
+
+      if (minDropDist < Infinity) {
+        for (let i = 0; i < dirs.length; i++) {
+          if (dropDists[i] !== minDropDist) continue;
+          const [nx, nz] = dirs[i];
+          if (isWaterPassable(adapter.getBlock(nx, cell.y, nz))) {
+            adapter.setBlock(nx, cell.y, nz, WATER);
+            this.enqueueFlowCell(nx, cell.y, nz, cell.spread + 1);
           }
         }
-        const [endX, endY, endZ] = dropPath[dropPath.length - 1];
-        this.enqueueFlowCell(endX, endY, endZ, cell.sourceY);
         flowOps++;
         continue;
       }
 
-      // No drop within 8 blocks -> basin fill
-      this._startBasinJob(cell.x, cell.y, cell.z, cell.sourceY);
+      // 3. No drop nearby: check if enclosed basin; if not, _stepBasinJobs falls back to _spreadFlat
+      this._startBasinJob(cell.x, cell.y, cell.z, cell.spread);
       flowOps++;
     }
 
