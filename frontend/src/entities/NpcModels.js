@@ -273,11 +273,15 @@ export function buildNpcModel(mob, variant = 'trader') {
   const hatMat = mkLambert(isScout ? 0x1e4d2b : 0x452b1a, mob.flashMaterials);
   const trimMat = mkLambert(isScout ? 0x84cc16 : 0xeab308, mob.flashMaterials);
 
+  const bodyGroup = new THREE.Group();
+  bodyGroup.rotation.y = Math.PI;
+  mob.root.add(bodyGroup);
+
   // Torso (multi-material: front has apron/belt texture)
   const torsoMats = [robePlain, robePlain, robePlain, robePlain, robeMat, robePlain];
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.72, 0.3), torsoMats);
   torso.position.set(0, 1.02, 0);
-  mob.root.add(torso);
+  bodyGroup.add(torso);
 
   // Head + 3D Villager Nose + Hat/Hood
   const headPivot = new THREE.Group();
@@ -294,7 +298,7 @@ export function buildNpcModel(mob, variant = 'trader') {
   const hatBand = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.5), trimMat);
   hatBand.position.set(0, 0.4, 0);
   headPivot.add(head, nose, hatCrown, hatBand);
-  mob.root.add(headPivot);
+  bodyGroup.add(headPivot);
 
   // Legs + Boots
   mob.legs = [];
@@ -308,7 +312,7 @@ export function buildNpcModel(mob, variant = 'trader') {
     const boot = new THREE.Mesh(bootGeo, boots);
     boot.position.set(0, -0.61, 0.015);
     pivot.add(leg, boot);
-    mob.root.add(pivot);
+    bodyGroup.add(pivot);
     mob.legs.push(pivot);
   }
 
@@ -325,12 +329,12 @@ export function buildNpcModel(mob, variant = 'trader') {
     const cuff = new THREE.Mesh(cuffGeo, skin);
     cuff.position.set(0, -0.48, 0);
     pivot.add(arm, cuff);
-    mob.root.add(pivot);
+    bodyGroup.add(pivot);
     mob.arms.push(pivot);
   }
   const foldedHands = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.18), robePlain);
   foldedHands.position.set(0, 0.96, 0.24);
-  mob.root.add(foldedHands);
+  bodyGroup.add(foldedHands);
 
   mob.headPivot = headPivot;
 }

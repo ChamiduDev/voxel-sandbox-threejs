@@ -1,4 +1,4 @@
-import { AIR, WATER, WATER_SOURCE } from './TerrainGenerator.js';
+import { AIR, BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, WATER, WATER_SOURCE } from './TerrainGenerator.js';
 
 export const WATER_FLOOR_Y = -2000;
 export const DROP_SEARCH_RADIUS = 8;
@@ -7,6 +7,10 @@ export const DRAIN_SCAN_CAP = 50_000;
 
 export function isWaterBlock(type) {
   return type === WATER || type === WATER_SOURCE;
+}
+
+export function isWaterPassable(type) {
+  return type === AIR || type === BERRY_BUSH_RIPE || type === BERRY_BUSH_EMPTY;
 }
 
 export class WaterSimulator {
@@ -53,7 +57,7 @@ export class WaterSimulator {
       return;
     }
 
-    if (newType === AIR) {
+    if (isWaterPassable(newType)) {
       const neighbors = [
         [x + 1, y, z],
         [x - 1, y, z],
@@ -97,7 +101,7 @@ export class WaterSimulator {
 
   _canFlowDown(adapter, x, y, z) {
     const by = y - 1;
-    return by > WATER_FLOOR_Y && by >= adapter.minY && adapter.getBlock(x, by, z) === AIR;
+    return by > WATER_FLOOR_Y && by >= adapter.minY && isWaterPassable(adapter.getBlock(x, by, z));
   }
 
   /**
@@ -125,11 +129,11 @@ export class WaterSimulator {
         const nk = `${nx},${nz}`;
         if (visited.has(nk)) continue;
         const nt = adapter.getBlock(nx, y, nz);
-        if (nt !== AIR && nt !== WATER) continue;
+        if (!isWaterPassable(nt) && nt !== WATER) continue;
         visited.add(nk);
         parent.set(nk, `${cx},${cz}`);
 
-        if (nt === AIR && this._canFlowDown(adapter, nx, y, nz)) {
+        if (isWaterPassable(nt) && this._canFlowDown(adapter, nx, y, nz)) {
           // Reconstruct shortest path from start to [nx, nz]
           const path = [];
           let cur = nk;
@@ -192,7 +196,7 @@ export class WaterSimulator {
           ops++;
 
           const ct = adapter.getBlock(cx, job.y, cz);
-          if (ct === AIR) {
+          if (isWaterPassable(ct)) {
             job.airCells.push([cx, job.y, cz]);
           }
 
@@ -211,7 +215,7 @@ export class WaterSimulator {
             const nk = `${nx},${nz}`;
             if (job.visited.has(nk)) continue;
             const nt = adapter.getBlock(nx, job.y, nz);
-            if (nt === AIR || nt === WATER || nt === WATER_SOURCE) {
+            if (isWaterPassable(nt) || nt === WATER || nt === WATER_SOURCE) {
               job.visited.add(nk);
               job.queue.push([nx, nz]);
             }
@@ -230,7 +234,7 @@ export class WaterSimulator {
       if (job.filling) {
         while (job.flushIdx < job.airCells.length && ops < budget) {
           const [ax, ay, az] = job.airCells[job.flushIdx++];
-          if (adapter.getBlock(ax, ay, az) === AIR) {
+          if (isWaterPassable(adapter.getBlock(ax, ay, az))) {
             adapter.setBlock(ax, ay, az, WATER);
           }
           ops++;
@@ -377,7 +381,7 @@ export class WaterSimulator {
       const dropPath = this._findDropPath(adapter, cell.x, cell.y, cell.z);
       if (dropPath && dropPath.length > 0) {
         for (const [px, py, pz] of dropPath) {
-          if (adapter.getBlock(px, py, pz) === AIR) {
+          if (isWaterPassable(adapter.getBlock(px, py, pz))) {
             adapter.setBlock(px, py, pz, WATER);
           }
         }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AIR, STONE, WATER, WATER_SOURCE } from '../../../engine/src/world/TerrainGenerator.js';
+import { AIR, BERRY_BUSH_EMPTY, BERRY_BUSH_RIPE, STONE, WATER, WATER_SOURCE } from '../../../engine/src/world/TerrainGenerator.js';
 import { WATER_FLOOR_Y, WaterAdapter, WaterSimulator } from '../../../engine/src/world/WaterSimulator.js';
 import { SparseBlockStore } from '../world/SparseBlockStore.js';
 import { migrateWaterComponents } from '../scripts/migrateWaterSources.js';
@@ -159,5 +159,26 @@ describe('Shared WaterSimulator (Unlimited Downhill, Pond Basins, -2000 Floor)',
     expect(store.get(10, 20, 10)).toBeUndefined();
     expect(store.get(11, 20, 10)).toBeUndefined();
     expect(store.get(12, 20, 10)).toBe(STONE);
+  });
+
+  it('flows through wild berry bushes without being blocked', () => {
+    const { sim, adapter, getBlock, place } = createWaterHarness();
+
+    for (let x = -1; x <= 6; x++) {
+      place(x, 19, 0, STONE);
+      place(x, 20, -1, STONE);
+      place(x, 20, 1, STONE);
+    }
+    place(-1, 20, 0, STONE);
+    place(6, 20, 0, STONE);
+    place(2, 20, 0, BERRY_BUSH_RIPE);
+    place(3, 20, 0, BERRY_BUSH_EMPTY);
+
+    place(0, 20, 0, WATER_SOURCE);
+    for (let i = 0; i < 10; i++) sim.step(adapter, 24, 16);
+
+    expect(getBlock(2, 20, 0)).toBe(WATER);
+    expect(getBlock(3, 20, 0)).toBe(WATER);
+    expect(getBlock(5, 20, 0)).toBe(WATER);
   });
 });
