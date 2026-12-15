@@ -432,7 +432,9 @@ const input = {
   jump: false,
   sprint: false,
   ascend: false,
-  descend: false
+  descend: false,
+  swimUp: false,
+  swimDown: false
 };
 
 function clearMoveInput() {
@@ -446,6 +448,8 @@ function clearMoveInput() {
   input.sprint = false;
   input.ascend = false;
   input.descend = false;
+  input.swimUp = false;
+  input.swimDown = false;
 }
 
 /* ------------------------------------------------------------------ */
@@ -823,6 +827,10 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyE') {
     e.preventDefault();
+    if (player.inWater && !npcTradeUI.isOpen && !craftingUI.isOpen && !inventoryUI.isOpen) {
+      input.swimDown = true;
+      return;
+    }
     if (npcTradeUI.isOpen) {
       npcTradeUI.close();
       if (!player.dead && !isResetting) requestLock();
@@ -916,7 +924,8 @@ window.addEventListener('keydown', (e) => {
     case 'ShiftRight': input.sprint = true; break;
     case 'ArrowUp': input.ascend = true; e.preventDefault(); break;
     case 'ArrowDown': input.descend = true; e.preventDefault(); break;
-    case 'KeyQ': dropItemToWorld(hud.getSelectedItem(), 1); break;
+    case 'KeyQ': input.swimUp = true; break;
+    case 'KeyX': dropItemToWorld(hud.getSelectedItem(), 1); break;
     case 'KeyF': interaction.requestEat(); break;
     case 'KeyG': toggleTimeFreeze(); break;
     case 'KeyH': toggleWeatherFreeze(); break;
@@ -959,6 +968,8 @@ window.addEventListener('keyup', (e) => {
     case 'ShiftRight': input.sprint = false; break;
     case 'ArrowUp': input.ascend = false; break;
     case 'ArrowDown': input.descend = false; break;
+    case 'KeyQ': input.swimUp = false; break;
+    case 'KeyE': input.swimDown = false; break;
     default: break;
   }
 });

@@ -398,9 +398,14 @@ export class Player {
       this.velocity.z += (targetVZ - this.velocity.z) * k;
 
       if (this.inWater) {
-        this.velocity.y += 14 * dt;                       // buoyancy
-        this.velocity.y -= 9 * dt;                        // gravity
-        this.velocity.y = Math.max(-3.2, Math.min(4.2, this.velocity.y));
+        if (input.swimUp) {
+          this.velocity.y = 4.2;
+        } else if (input.swimDown) {
+          this.velocity.y = -4.2;
+        } else {
+          // Neutral buoyancy: no auto-float up
+          this.velocity.y += (0 - this.velocity.y) * Math.min(1, 10 * dt);
+        }
         if (input.jump) {
           const headBlock = this.world.getBlock(
             Math.floor(this.position.x),
